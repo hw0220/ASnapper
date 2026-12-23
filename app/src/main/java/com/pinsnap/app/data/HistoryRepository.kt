@@ -1,0 +1,168 @@
+package com.pinsnap.app.data
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class HistoryItem(
+    val file: File,
+    val lastModified: Long
+)
+
+class HistoryRepository(private val context: Context) {
+
+    private val historyDir: File by lazy {
+        File(context.filesDir, "history").apply { mkdirs() }
+    }
+
+    private val sharedDir: File by lazy {
+        File(context.cacheDir, "shared").apply { mkdirs() }
+    }
+
+    private val listeners = mutableSetOf<() -> Unit>()
+
+    fun addChangeListener(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun removeChangeListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyChanged() {
+        listeners.forEach { it.invoke() }
+    }
+
+    fun saveToHistory(bitmap: Bitmap, overwritePath: String? = null): File {
+        val target = if (overwritePath != null && File(overwritePath).parentFile == historyDir) {
+            File(overwritePath)
+        } else {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+            File(historyDir, "snap_$stamp.png")
+        }
+        FileOutputStream(target).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        pruneOldHistory()
+        notifyChanged()
+        return target
+    }
+
+    fun listHistory(): List<HistoryItem> {
+        val files = historyDir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return emptyList()
+        return files
+            .sortedByDescending { it.lastModified() }
+            .map { HistoryItem(it, it.lastModified()) }
+    }
+
+    fun deleteHistoryItem(file: File) {
+        if (file.exists()) {
+            file.delete()
+            notifyChanged()
+        }
+    }
+
+    fun clearHistory() {
+        historyDir.listFiles()?.forEach { it.delete() }
+        notifyChanged()
+    }
+
+    fun loadBitmap(path: String): Bitmap? {
+        val file = File(path)
+        if (!file.exists()) return null
+        return BitmapFactory.decodeFile(path)
+    }
+
+    fun saveBitmapToGallery(bitmap: Bitmap): Boolean {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "PinSnap_$stamp.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/PinSnap")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        return try {
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            false
+        }
+    }
+
+    fun copyBitmapToClipboard(bitmap: Bitmap): Boolean {
+        return try {
+            // Keep shared cache tidy
+            sharedDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+            val tempFile = File(sharedDir, "clip_${System.currentTimeMillis()}.png")
+            FileOutputStream(tempFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+            val clip = ClipData.newUri(context.contentResolver, "PinSnap Image", uri)
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(clip)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun shareBitmap(bitmap: Bitmap) {
+        try {
+            // Auto-dock any expanded pins cleanly to the edge so they never block the share sheet,
+            // and the user can tap the edge tab anytime to bring the pin right back!
+            com.pinsnap.app.PinSnapApp.from(context).pinManager.dockAllPins()
+
+            sharedDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+            val tempFile = File(sharedDir, "share_${System.currentTimeMillis()}.png")
+            FileOutputStream(tempFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("PinSnap", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "分享截图").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun pruneOldHistory() {
+        val files = historyDir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return
+        if (files.size > MAX_HISTORY) {
+            files.sortedByDescending { it.lastModified() }
+                .drop(MAX_HISTORY)
+                .forEach { it.delete() }
+        }
+    }
+
+    companion object {
+        private const val MAX_HISTORY = 30
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PinSnap</string>
+    <string name="accessibility_service_label">PinSnap 截屏服务</string>
+    <string name="accessibility_service_desc">用于实现免弹窗全局手势截屏及浮窗贴图，不会收集任何隐私数据。</string>
+    <string name="tile_label">PinSnap</string>
+</resources>

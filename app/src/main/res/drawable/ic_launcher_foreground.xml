@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Precision screenshot viewfinder corner brackets (safe zone 24..84) -->
+    <path
+        android:fillColor="#D9FFFFFF"
+        android:pathData="M26,34 L26,28 C26,26.3 27.3,25 29,25 L35,25 C36.1,25 37,25.9 37,27 C37,28.1 36.1,29 35,29 L30,29 L30,34 C30,35.1 29.1,36 28,36 C26.9,36 26,35.1 26,34 Z" />
+    <path
+        android:fillColor="#D9FFFFFF"
+        android:pathData="M26,74 L26,80 C26,81.7 27.3,83 29,83 L35,83 C36.1,83 37,82.1 37,81 C37,79.9 36.1,79 35,79 L30,79 L30,74 C30,72.9 29.1,72 28,72 C26.9,72 26,72.9 26,74 Z" />
+    <path
+        android:fillColor="#D9FFFFFF"
+        android:pathData="M82,74 L82,80 C82,81.7 80.7,83 79,83 L73,83 C71.9,83 71,82.1 71,81 C71,79.9 71.9,79 73,79 L78,79 L78,74 C78,72.9 78.9,72 80,72 C81.1,72 82,72.9 82,74 Z" />
+
+    <!-- Back stacked floating card (conveys multi-pin & depth) -->
+    <path
+        android:fillColor="#380F172A"
+        android:pathData="M39,43 L74,43 C76.8,43 79,45.2 79,48 L79,73 C79,75.8 76.8,78 74,78 L39,78 C36.2,78 34,75.8 34,73 L34,48 C34,45.2 36.2,43 39,43 Z" />
+    <path
+        android:fillColor="#66FFFFFF"
+        android:pathData="M38,40 L73,40 C75.8,40 78,42.2 78,45 L78,70 C78,72.8 75.8,75 73,75 L38,75 C35.2,75 33,72.8 33,70 L33,45 C33,42.2 35.2,40 38,40 Z" />
+
+    <!-- Soft drop shadow for front pinned card -->
+    <path
+        android:fillColor="#440F172A"
+        android:pathData="M36,37 L69,37 C71.8,37 74,39.2 74,42 L74,66 C74,68.8 71.8,71 69,71 L36,71 C33.2,71 31,68.8 31,66 L31,42 C31,39.2 33.2,37 36,37 Z" />
+
+    <!-- Main front floating snapshot card -->
+    <path android:pathData="M35,35 L68,35 C70.8,35 73,37.2 73,40 L73,64 C73,66.8 70.8,69 68,69 L35,69 C32.2,69 30,66.8 30,64 L30,40 C30,37.2 32.2,35 35,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30"
+                android:startY="35"
+                android:endX="73"
+                android:endY="69"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#E0F2FE" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized image mountain + sun inside the snapshot card -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M35,64 L45.5,51.5 C46.4,50.4 48.0,50.4 48.9,51.5 L55.5,59.5 L59.8,54.8 C60.7,53.8 62.2,53.8 63.1,54.8 L68,60.5 L68,64 C68,65.1 67.1,66 66,66 L37,66 C35.9,66 35,65.1 35,64 Z" />
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M35,64 L44,54.5 C44.8,53.6 46.2,53.6 47,54.5 L57,66 L37,66 C35.9,66 35,65.1 35,64 Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M41.5,45.5 m-3.5,0 a3.5,3.5 0 1,1 7,0 a3.5,3.5 0 1,1 -7,0" />
+
+    <!-- Glossy coral-red pin badge pinning the top-right corner of the card -->
+    <path
+        android:fillColor="#440F172A"
+        android:pathData="M72.5,36.5 m-9.5,0 a9.5,9.5 0 1,1 19,0 a9.5,9.5 0 1,1 -19,0" />
+    <path android:pathData="M72,35 m-9,0 a9,9 0 1,1 18,0 a9,9 0 1,1 -18,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="65"
+                android:startY="27"
+                android:endX="79"
+                android:endY="43"
+                android:type="linear">
+                <item android:color="#FF6B6B" android:offset="0.0" />
+                <item android:color="#EF4444" android:offset="0.6" />
+                <item android:color="#DC2626" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Crisp white inner pin needle/dot + specular highlight -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,35 m-3.2,0 a3.2,3.2 0 1,1 6.4,0 a3.2,3.2 0 1,1 -6.4,0" />
+    <path
+        android:fillColor="#66FFFFFF"
+        android:pathData="M68.8,31.2 m-1.4,0 a1.4,1.4 0 1,1 2.8,0 a1.4,1.4 0 1,1 -2.8,0" />
+</vector>

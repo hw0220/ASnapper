@@ -1,0 +1,17 @@
+# Gradle / Build
+.gradle/
+build/
+app/build/
+captures/
+local.properties
+
+# Packaged APKs (distributed via GitHub Releases)
+*.apk
+*.aab
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.baiduyun.uploading.cfg

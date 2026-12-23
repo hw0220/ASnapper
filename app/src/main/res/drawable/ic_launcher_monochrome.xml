@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome icon for Samsung One UI / Android 13+ Material You themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,34 L26,28 C26,26.3 27.3,25 29,25 L35,25 L35,29 L30,29 L30,34 Z M26,74 L26,80 C26,81.7 27.3,83 29,83 L35,83 L35,79 L30,79 L30,74 Z M82,74 L82,80 C82,81.7 80.7,83 79,83 L73,83 L73,79 L78,79 L78,74 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M35,35 L62,35 C61.2,37 61.2,39.2 62,41 L35,41 L35,63 L44.5,52.5 L53,61.5 L59.5,55.5 L68,64 L68,45.5 C70,46.2 71.5,46.2 73,45.5 L73,64 C73,66.8 70.8,69 68,69 L35,69 C32.2,69 30,66.8 30,64 L30,40 C30,37.2 32.2,35 35,35 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,35 m-7.5,0 a7.5,7.5 0 1,1 15,0 a7.5,7.5 0 1,1 -15,0" />
+</vector>
