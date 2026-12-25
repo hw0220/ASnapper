@@ -12,50 +12,29 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_AUTO_START_BOOT, true)
         set(value) = sp.edit().putBoolean(KEY_AUTO_START_BOOT, value).apply()
 
-    /** Enable passive bottom-left / bottom-right inward corner swipe capture in system_server. */
-    var cornerSwipeEnabled: Boolean
+    /** Enable passive global two-finger swipe-down capture from anywhere on screen in system_server. */
+    var twoFingerSwipeEnabled: Boolean
         get() = sp.getBoolean(
-            ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
-            ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
+            ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED,
+            ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_ENABLED
         )
-        set(value) = sp.edit().putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, value).apply()
+        set(value) = sp.edit().putBoolean(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED, value).apply()
 
-    /**
-     * Active bottom corner mode:
-     * 0 = CORNER_BOTH (左下角和右下角，默认)
-     * 1 = CORNER_LEFT (仅左下角)
-     * 2 = CORNER_RIGHT (仅右下角)
-     */
-    var cornerSwipeMode: Int
+    /** Minimum two-finger downward swipe distance in dp to trigger capture (40 .. 200). Default 90dp. */
+    var twoFingerSwipeDistanceDp: Int
         get() = sp.getInt(
-            ASnapperBridgeProtocol.KEY_CORNER_MODE,
-            ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
-        ).coerceIn(ASnapperBridgeProtocol.CORNER_BOTH, ASnapperBridgeProtocol.CORNER_RIGHT)
+            ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP,
+            ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_DISTANCE_DP
+        ).coerceIn(
+            ASnapperBridgeProtocol.MIN_TWO_FINGER_DISTANCE_DP,
+            ASnapperBridgeProtocol.MAX_TWO_FINGER_DISTANCE_DP
+        )
         set(value) = sp.edit().putInt(
-            ASnapperBridgeProtocol.KEY_CORNER_MODE,
-            value.coerceIn(ASnapperBridgeProtocol.CORNER_BOTH, ASnapperBridgeProtocol.CORNER_RIGHT)
-        ).apply()
-
-    /** Bottom corner trigger zone width/height in dp (24 .. 120). Default 56dp. */
-    var cornerZoneSizeDp: Int
-        get() = sp.getInt(
-            ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
-            ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
-        ).coerceIn(ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP, ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP)
-        set(value) = sp.edit().putInt(
-            ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
-            value.coerceIn(ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP, ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP)
-        ).apply()
-
-    /** Minimum diagonal inward swipe distance in dp to trigger capture (32 .. 140). Default 64dp. */
-    var cornerSwipeDistanceDp: Int
-        get() = sp.getInt(
-            ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
-            ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
-        ).coerceIn(ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP, ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP)
-        set(value) = sp.edit().putInt(
-            ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
-            value.coerceIn(ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP, ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP)
+            ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP,
+            value.coerceIn(
+                ASnapperBridgeProtocol.MIN_TWO_FINGER_DISTANCE_DP,
+                ASnapperBridgeProtocol.MAX_TWO_FINGER_DISTANCE_DP
+            )
         ).apply()
 
     var areaCropEnabled: Boolean
@@ -93,10 +72,6 @@ class AppPrefs(context: Context) {
         ).apply()
 
     companion object {
-        const val CORNER_BOTH = ASnapperBridgeProtocol.CORNER_BOTH
-        const val CORNER_LEFT = ASnapperBridgeProtocol.CORNER_LEFT
-        const val CORNER_RIGHT = ASnapperBridgeProtocol.CORNER_RIGHT
-
         const val MIN_HISTORY_MAX = 10
         const val MAX_HISTORY_MAX = 200
         const val DEFAULT_HISTORY_MAX = 30

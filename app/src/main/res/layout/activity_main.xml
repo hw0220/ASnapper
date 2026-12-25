@@ -346,7 +346,7 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Bottom-Corner Inward Swipe Toggle & Corner Selection Card -->
+                <!-- Two-Finger Swipe Down Toggle Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -359,16 +359,16 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="6dp"
-                        android:text="底角内滑截屏"
+                        android:text="双指下滑截屏"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchCornerSwipe"
+                        android:id="@+id/switchTwoFingerSwipe"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="启用底角向屏幕内划动截屏"
+                        android:text="启用屏幕任意位置双指下滑截屏"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
 
@@ -376,69 +376,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="无需悬浮手势条，由 LSPosed 系统框架被动识别屏幕左下角 / 右下角向内斜滑，重启手机后无需打开本应用即可自动生效。"
+                        android:text="由 LSPosed 系统框架被动识别屏幕任意位置的双指同时向下滑动（自动避开三指截屏、双指缩放与锁屏误触），重启手机后无需打开本应用即可自动生效。"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
-
-                    <!-- Active corner selector: Left / Right / Both -->
-                    <LinearLayout
-                        android:id="@+id/cornerModeContainer"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="生效底角"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnCornerLeft"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:paddingHorizontal="4dp"
-                                android:text="仅左下角"
-                                android:textSize="12.5sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnCornerRight"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_weight="1"
-                                android:paddingHorizontal="4dp"
-                                android:text="仅右下角"
-                                android:textSize="12.5sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnCornerBoth"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_weight="1.35"
-                                android:paddingHorizontal="4dp"
-                                android:text="左下角和右下角"
-                                android:textSize="12.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- Corner Swipe Range & Sensitivity Card -->
+                <!-- Swipe Distance & Live Preview Card -->
                 <LinearLayout
-                    android:id="@+id/cornerRangeCard"
+                    android:id="@+id/twoFingerRangeCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card_surface"
@@ -448,66 +393,41 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="滑动范围与灵敏度"
+                        android:text="滑动触发距离"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
-                    <!-- Live bottom-screen corner zone preview -->
-                    <com.asnapper.app.ui.CornerSwipePreviewView
-                        android:id="@+id/cornerSwipePreview"
+                    <!-- Live two-finger swipe down preview -->
+                    <com.asnapper.app.ui.TwoFingerSwipePreviewView
+                        android:id="@+id/twoFingerSwipePreview"
                         android:layout_width="match_parent"
-                        android:layout_height="128dp"
+                        android:layout_height="136dp"
                         android:layout_marginTop="10dp"
                         android:layout_marginBottom="8dp" />
 
-                    <!-- Bottom Corner Trigger Zone Size: 24dp .. 120dp -->
+                    <!-- Minimum Two-Finger Downward Swipe Distance: 40dp .. 200dp -->
                     <TextView
-                        android:id="@+id/tvCornerZoneSize"
+                        android:id="@+id/tvTwoFingerSwipeDist"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="底角触发范围：56dp × 56dp"
+                        android:text="下滑触发距离：90dp"
                         android:textColor="@color/text_primary"
                         android:textSize="13.5sp" />
 
                     <SeekBar
-                        android:id="@+id/seekCornerZoneSize"
+                        android:id="@+id/seekTwoFingerSwipeDist"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:max="96"
-                        android:progress="32" />
+                        android:max="160"
+                        android:progress="50" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="手指落点位于屏幕左下角或右下角该方形区域内时才开始识别"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <!-- Minimum Inward Swipe Distance: 32dp .. 140dp -->
-                    <TextView
-                        android:id="@+id/tvCornerSwipeDist"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="内滑触发距离：64dp"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13.5sp" />
-
-                    <SeekBar
-                        android:id="@+id/seekCornerSwipeDist"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:max="108"
-                        android:progress="32" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="从底角向屏幕中心斜向划动达到该距离即触发截屏（自动避开边缘返回与底部上滑回桌面）"
+                        android:text="双指在屏幕任意位置同时向下滑动达到该距离即触发截屏；调大更防误触，调小更灵敏"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -815,7 +735,7 @@
                         android:layout_height="wrap_content"
                         android:gravity="center"
                         android:paddingVertical="36dp"
-                        android:text="暂无临时截图记录，试着从屏幕左下角或右下角往内滑一下吧"
+                        android:text="暂无临时截图记录，试着在屏幕任意位置双指下滑一下吧"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp" />
 

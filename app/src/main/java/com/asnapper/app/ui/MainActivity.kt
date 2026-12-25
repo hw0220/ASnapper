@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
 
     private fun updateHeaderSubtitle() {
         binding.tvHeaderSubtitle.text = when (selectedTabId) {
-            R.id.nav_gesture -> "手势 · 底角内滑截屏与滑动范围"
+            R.id.nav_gesture -> "手势 · 双指下滑截屏与滑动距离"
             R.id.nav_capture -> "截屏 · 截屏策略、延时与触发"
             R.id.nav_history -> "记录 · 临时截图历史（上限 ${app.prefs.historyMaxCount} 张）"
             else -> "概览 · 权限状态与快捷截屏"
@@ -321,11 +321,11 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             appendLine("Xposed API：${bridgeInfo.apiVersion}")
             appendLine("模块运行代数：第 ${bridgeInfo.generation} 代")
             appendLine("截屏通道：${bridgeInfo.lastRoute}")
-            appendLine("底角监听钩子：${if (bridgeInfo.pointerHookInstalled) "已挂载 ✓" else "未挂载"}")
+            appendLine("双指手势钩子：${if (bridgeInfo.pointerHookInstalled) "已挂载 ✓" else "未挂载"}")
             if (bridgeInfo.colorOsBypassHookCount > 0) {
                 appendLine("ColorOS 冷启穿透：已挂载 ${bridgeInfo.colorOsBypassHookCount} 项 ✓")
             }
-            appendLine("底角触发统计：${bridgeInfo.cornerTriggerCount} 次（${bridgeInfo.lastWakeStatus}）")
+            appendLine("双指触发统计：${bridgeInfo.gestureTriggerCount} 次（${bridgeInfo.lastWakeStatus}）")
             appendLine("当前目标：")
             append(targetsSummary)
         }
@@ -451,7 +451,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             prefs.autoStartOnBoot = checked
         }
 
-        setupCornerGestureSettings()
+        setupTwoFingerGestureSettings()
 
         binding.switchAreaCrop.isChecked = prefs.areaCropEnabled
         binding.switchAreaCrop.setOnCheckedChangeListener { _, checked ->
@@ -494,99 +494,49 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         refreshDelayButtons()
     }
 
-    private fun setupCornerGestureSettings() {
+    private fun setupTwoFingerGestureSettings() {
         val prefs = app.prefs
 
-        binding.switchCornerSwipe.isChecked = prefs.cornerSwipeEnabled
-        binding.switchCornerSwipe.setOnCheckedChangeListener { _, checked ->
-            prefs.cornerSwipeEnabled = checked
-            refreshCornerGestureUi()
-            app.syncCornerGestureConfig()
+        binding.switchTwoFingerSwipe.isChecked = prefs.twoFingerSwipeEnabled
+        binding.switchTwoFingerSwipe.setOnCheckedChangeListener { _, checked ->
+            prefs.twoFingerSwipeEnabled = checked
+            refreshTwoFingerGestureUi()
+            app.syncGestureConfig()
         }
 
-        binding.btnCornerLeft.setOnClickListener {
-            prefs.cornerSwipeMode = AppPrefs.CORNER_LEFT
-            refreshCornerGestureUi()
-            app.syncCornerGestureConfig()
-        }
-        binding.btnCornerRight.setOnClickListener {
-            prefs.cornerSwipeMode = AppPrefs.CORNER_RIGHT
-            refreshCornerGestureUi()
-            app.syncCornerGestureConfig()
-        }
-        binding.btnCornerBoth.setOnClickListener {
-            prefs.cornerSwipeMode = AppPrefs.CORNER_BOTH
-            refreshCornerGestureUi()
-            app.syncCornerGestureConfig()
-        }
-
-        // Bottom corner trigger zone size: 24dp .. 120dp
-        val minZone = ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP
-        val maxZone = ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP
-        binding.seekCornerZoneSize.max = maxZone - minZone
-        binding.seekCornerZoneSize.progress = (prefs.cornerZoneSizeDp - minZone).coerceIn(0, maxZone - minZone)
-        binding.seekCornerZoneSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                val dp = minZone + progress
-                prefs.cornerZoneSizeDp = dp
-                refreshCornerGestureUi()
-            }
-
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-
-            override fun onStopTrackingTouch(sb: SeekBar?) {
-                app.syncCornerGestureConfig()
-            }
-        })
-
-        // Minimum inward swipe distance: 32dp .. 140dp
-        val minDist = ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP
-        val maxDist = ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP
-        binding.seekCornerSwipeDist.max = maxDist - minDist
-        binding.seekCornerSwipeDist.progress = (prefs.cornerSwipeDistanceDp - minDist).coerceIn(0, maxDist - minDist)
-        binding.seekCornerSwipeDist.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        // Minimum two-finger downward swipe distance: 40dp .. 200dp
+        val minDist = ASnapperBridgeProtocol.MIN_TWO_FINGER_DISTANCE_DP
+        val maxDist = ASnapperBridgeProtocol.MAX_TWO_FINGER_DISTANCE_DP
+        binding.seekTwoFingerSwipeDist.max = maxDist - minDist
+        binding.seekTwoFingerSwipeDist.progress = (prefs.twoFingerSwipeDistanceDp - minDist).coerceIn(0, maxDist - minDist)
+        binding.seekTwoFingerSwipeDist.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val dp = minDist + progress
-                prefs.cornerSwipeDistanceDp = dp
-                refreshCornerGestureUi()
+                prefs.twoFingerSwipeDistanceDp = dp
+                refreshTwoFingerGestureUi()
             }
 
             override fun onStartTrackingTouch(sb: SeekBar?) {}
 
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                app.syncCornerGestureConfig()
+                app.syncGestureConfig()
             }
         })
 
-        refreshCornerGestureUi()
+        refreshTwoFingerGestureUi()
     }
 
-    private fun refreshCornerGestureUi() {
+    private fun refreshTwoFingerGestureUi() {
         val prefs = app.prefs
-        val enabled = prefs.cornerSwipeEnabled
-        val mode = prefs.cornerSwipeMode
-        val zoneDp = prefs.cornerZoneSizeDp
-        val distDp = prefs.cornerSwipeDistanceDp
+        val enabled = prefs.twoFingerSwipeEnabled
+        val distDp = prefs.twoFingerSwipeDistanceDp
 
-        styleToggleBtn(binding.btnCornerLeft, mode == AppPrefs.CORNER_LEFT)
-        styleToggleBtn(binding.btnCornerRight, mode == AppPrefs.CORNER_RIGHT)
-        styleToggleBtn(binding.btnCornerBoth, mode == AppPrefs.CORNER_BOTH)
+        binding.seekTwoFingerSwipeDist.isEnabled = enabled
+        binding.twoFingerRangeCard.alpha = if (enabled) 1.0f else 0.48f
 
-        binding.btnCornerLeft.isEnabled = enabled
-        binding.btnCornerRight.isEnabled = enabled
-        binding.btnCornerBoth.isEnabled = enabled
-        binding.seekCornerZoneSize.isEnabled = enabled
-        binding.seekCornerSwipeDist.isEnabled = enabled
-
-        val controlsAlpha = if (enabled) 1.0f else 0.48f
-        binding.cornerModeContainer.alpha = controlsAlpha
-        binding.cornerRangeCard.alpha = controlsAlpha
-
-        binding.tvCornerZoneSize.text = "底角触发范围：${zoneDp}dp × ${zoneDp}dp"
-        binding.tvCornerSwipeDist.text = "内滑触发距离：${distDp}dp"
-        binding.cornerSwipePreview.updatePreview(enabled, mode, zoneDp, distDp)
+        binding.tvTwoFingerSwipeDist.text = "下滑触发距离：${distDp}dp"
+        binding.twoFingerSwipePreview.updatePreview(enabled, distDp)
     }
 
     private fun refreshDelayButtons() {

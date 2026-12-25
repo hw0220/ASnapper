@@ -42,10 +42,10 @@ class ASnapperForegroundService : Service(), SensorEventListener {
         startForegroundSafe()
         val app = ASnapperApp.from(this)
         when (intent?.action) {
-            ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE -> {
-                LSPosedBridgeClient.ackCornerSwipeAsync()
+            ASnapperBridgeProtocol.ACTION_GESTURE_SWIPE_CAPTURE -> {
+                LSPosedBridgeClient.ackGestureSwipeAsync()
                 vibrateLight()
-                app.triggerCornerSwipeCapture(extraDelayMs = 0L)
+                app.triggerGestureSwipeCapture(extraDelayMs = 0L)
             }
             ACTION_CAPTURE -> {
                 app.dismissNotificationShade()
@@ -95,7 +95,7 @@ class ASnapperForegroundService : Service(), SensorEventListener {
             }
         } catch (_: Throwable) {
             // Do not crash cold background wakeup on Android 15–17 if FGS promotion is restricted;
-            // CornerCaptureActivity fallback will still deliver the screenshot cleanly.
+            // GestureCaptureActivity fallback will still deliver the screenshot cleanly.
         }
     }
 
@@ -157,7 +157,7 @@ class ASnapperForegroundService : Service(), SensorEventListener {
         )
 
         val statusText = buildString {
-            if (pinCount > 0) append("当前贴图：$pinCount 张") else append("底角内滑截屏待命中")
+            if (pinCount > 0) append("当前贴图：$pinCount 张") else append("双指下滑截屏待命中")
             if (lockedCount > 0) append("（$lockedCount 张已锁定穿透）")
         }
 

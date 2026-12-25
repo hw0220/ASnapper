@@ -32,7 +32,7 @@ object LSPosedBridgeClient {
         val lastRoute: String,
         val pointerHookInstalled: Boolean = false,
         val colorOsBypassHookCount: Int = 0,
-        val cornerTriggerCount: Int = 0,
+        val gestureTriggerCount: Int = 0,
         val lastWakeStatus: String = "旧版协议（建议热重载）"
     )
 
@@ -92,12 +92,12 @@ object LSPosedBridgeClient {
 
             var pointerHook = false
             var colorOsHooks = 0
-            var cornerTriggers = 0
+            var gestureTriggers = 0
             var wakeStatus = "旧版协议（建议热重载）"
             if (protocolVersion >= 3 && reply.dataAvail() > 0) {
                 pointerHook = reply.readInt() != 0
                 colorOsHooks = reply.readInt()
-                cornerTriggers = reply.readInt()
+                gestureTriggers = reply.readInt()
                 wakeStatus = reply.readString().orEmpty().ifEmpty { "待命" }
             }
 
@@ -111,7 +111,7 @@ object LSPosedBridgeClient {
                 lastRoute = lastRoute,
                 pointerHookInstalled = pointerHook,
                 colorOsBypassHookCount = colorOsHooks,
-                cornerTriggerCount = cornerTriggers,
+                gestureTriggerCount = gestureTriggers,
                 lastWakeStatus = wakeStatus
             )
         } catch (_: Throwable) {
@@ -146,17 +146,17 @@ object LSPosedBridgeClient {
     }
 
     /**
-     * Notifies `system_server` that the ASnapper app received the corner-swipe wakeup, cancelling
+     * Notifies `system_server` that the ASnapper app received the gesture-swipe wakeup, cancelling
      * the trampoline Activity fallback timer.
      */
-    fun ackCornerSwipeAsync() {
+    fun ackGestureSwipeAsync() {
         ioExecutor.execute {
             val binder = getWindowServiceBinder() ?: return@execute
             val data = Parcel.obtain()
             val reply = Parcel.obtain()
             try {
                 data.writeInterfaceToken(ASnapperBridgeProtocol.BRIDGE_DESCRIPTOR)
-                data.writeInt(ASnapperBridgeProtocol.CMD_ACK_CORNER_SWIPE)
+                data.writeInt(ASnapperBridgeProtocol.CMD_ACK_GESTURE_SWIPE)
                 binder.transact(ASnapperBridgeProtocol.TRANSACTION_CODE, data, reply, 0)
                 reply.readException()
             } catch (_: Throwable) {
@@ -168,13 +168,11 @@ object LSPosedBridgeClient {
     }
 
     /**
-     * Pushes the latest bottom-corner inward swipe settings directly to `system_server`
+     * Pushes the latest two-finger swipe-down settings directly to `system_server`
      * so changes take effect immediately without waiting for RemotePreferences propagation.
      */
     fun syncGestureConfig(
         enabled: Boolean,
-        cornerMode: Int,
-        zoneSizeDp: Int,
         swipeDistanceDp: Int
     ) {
         ioExecutor.execute {
@@ -185,8 +183,6 @@ object LSPosedBridgeClient {
                 data.writeInterfaceToken(ASnapperBridgeProtocol.BRIDGE_DESCRIPTOR)
                 data.writeInt(ASnapperBridgeProtocol.CMD_UPDATE_GESTURE_CONFIG)
                 data.writeInt(if (enabled) 1 else 0)
-                data.writeInt(cornerMode)
-                data.writeInt(zoneSizeDp)
                 data.writeInt(swipeDistanceDp)
                 binder.transact(ASnapperBridgeProtocol.TRANSACTION_CODE, data, reply, 0)
                 reply.readException()

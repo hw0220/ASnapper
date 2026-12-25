@@ -105,7 +105,7 @@ class PinnedWindowController(
         val initY = (initialScreenRect?.top?.roundToInt() ?: ((sh - imgHeightPx) / 3))
             .coerceAtLeast(topSafeInset + (6 * density).roundToInt())
 
-        // Use Gravity.START so imageContainer NEVER shifts horizontally or stretches when toolbar opens!
+        // Center toolbarGrid & opacityRow horizontally directly beneath imageContainer (portrait & landscape)
         val root = object : LinearLayout(context) {
             override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
                 super.onConfigurationChanged(newConfig)
@@ -114,7 +114,7 @@ class PinnedWindowController(
             }
         }.apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
+            gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
             clipToPadding = false
         }
@@ -341,10 +341,21 @@ class PinnedWindowController(
         }
     }
 
+    private fun imgContainerWidthPx(imageW: Int = imgWidthPx): Int =
+        imageW + (4 * density).roundToInt()
+
     private fun computeFixedToolbarWidthPx(): Int {
         val margin = (16 * density).roundToInt()
         val maxScreenWidth = (screenWidth() - margin * 2).coerceAtLeast((200 * density).roundToInt())
         return min((256 * density).roundToInt(), maxScreenWidth)
+    }
+
+    private fun imageOffsetInRoot(imageW: Int, menuVisible: Boolean): Int {
+        val containerW = imgContainerWidthPx(imageW)
+        if (!menuVisible) return 0
+        val toolbarW = computeFixedToolbarWidthPx()
+        val rootW = maxOf(containerW, toolbarW)
+        return (rootW - containerW) / 2
     }
 
     private fun ensureToolbarFitsOnScreen(lp: WindowManager.LayoutParams) {
@@ -354,11 +365,11 @@ class PinnedWindowController(
             params.width = toolbarW
             toolbarGrid.layoutParams = params
         }
+        val rootW = maxOf(imgContainerWidthPx(), toolbarW)
         val margin = (10 * density).roundToInt()
-        val maxX = (screenWidth() - toolbarW - margin).coerceAtLeast(margin)
-        if (lp.x > maxX) {
-            lp.x = maxX
-        }
+        val minX = margin
+        val maxX = (screenWidth() - rootW - margin).coerceAtLeast(minX)
+        lp.x = lp.x.coerceIn(minX, maxX)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -483,21 +494,25 @@ class PinnedWindowController(
         imgHeightPx = newH
         syncImageViewSize()
 
+        val oldOffset = imageOffsetInRoot(startW, controlsVisible)
+        val newOffset = imageOffsetInRoot(newW, controlsVisible)
+        val startImageScreenX = startWinX + oldOffset
+
         when (corner) {
             CornerBracketsOverlayView.Corner.BOTTOM_RIGHT -> {
-                lp.x = startWinX
+                lp.x = startImageScreenX - newOffset
                 lp.y = startWinY
             }
             CornerBracketsOverlayView.Corner.BOTTOM_LEFT -> {
-                lp.x = startWinX + (startW - newW)
+                lp.x = startImageScreenX + (startW - newW) - newOffset
                 lp.y = startWinY
             }
             CornerBracketsOverlayView.Corner.TOP_RIGHT -> {
-                lp.x = startWinX
+                lp.x = startImageScreenX - newOffset
                 lp.y = startWinY + (startH - newH)
             }
             CornerBracketsOverlayView.Corner.TOP_LEFT -> {
-                lp.x = startWinX + (startW - newW)
+                lp.x = startImageScreenX + (startW - newW) - newOffset
                 lp.y = startWinY + (startH - newH)
             }
             CornerBracketsOverlayView.Corner.NONE -> Unit
@@ -567,12 +582,24 @@ class PinnedWindowController(
     }
 
     private fun setControlsVisible(visible: Boolean) {
+        val wasVisible = controlsVisible
+        val oldOffset = imageOffsetInRoot(imgWidthPx, wasVisible)
         controlsVisible = visible
+        val newOffset = imageOffsetInRoot(imgWidthPx, visible)
+
         toolbarGrid.visibility = if (visible) View.VISIBLE else View.GONE
         cornerOverlay.isMenuActive = visible
-        if (visible) {
-            windowParams?.let { lp -> ensureToolbarFitsOnScreen(lp) }
-        } else {
+
+        windowParams?.let { lp ->
+            if (wasVisible != visible) {
+                // Keep imageContainer visually anchored while centered menu expands/collapses beneath it
+                lp.x += (oldOffset - newOffset)
+            }
+            if (visible) {
+                ensureToolbarFitsOnScreen(lp)
+            }
+        }
+        if (!visible) {
             opacityRow.visibility = View.GONE
         }
         imageContainer.background = buildFrameDrawable(highlighted = visible)
@@ -583,7 +610,8 @@ class PinnedWindowController(
         if (isDocked) return
         val lp = windowParams ?: return
         isDocked = true
-        savedBeforeDockX = lp.x
+        val imgOffset = imageOffsetInRoot(imgWidthPx, controlsVisible)
+        savedBeforeDockX = lp.x + imgOffset
         savedBeforeDockY = lp.y
         setControlsVisible(false)
 
@@ -592,7 +620,7 @@ class PinnedWindowController(
 
         val sw = screenWidth()
         val tabW = (52 * density).roundToInt()
-        val centerX = lp.x + imgWidthPx / 2
+        val centerX = savedBeforeDockX + imgWidthPx / 2
         dockedOnRight = (centerX >= sw / 2)
         lp.x = if (dockedOnRight) (sw - tabW) else 0
         lp.y = lp.y.coerceIn(statusBarTopInset() + 40, (screenHeight() - 160).coerceAtLeast(60))
@@ -618,8 +646,9 @@ class PinnedWindowController(
             lp.x = if (dockedOnRight) (newW - tabW).coerceAtLeast(0) else 0
             lp.y = (newH * yFrac).roundToInt().coerceIn(statusBarTopInset() + 20, (newH - 120).coerceAtLeast(40))
         } else {
-            // Preserve relative screen position & constrain size cleanly to new orientation bounds
-            val xFrac = ((lp.x + imgWidthPx / 2f) / oldW.toFloat()).coerceIn(0.05f, 0.95f)
+            // Preserve relative screen position & keep centered menu cleanly below pin in portrait & landscape
+            val oldOffset = imageOffsetInRoot(imgWidthPx, controlsVisible)
+            val xFrac = ((lp.x + oldOffset + imgWidthPx / 2f) / oldW.toFloat()).coerceIn(0.05f, 0.95f)
             val yFrac = ((lp.y + imgHeightPx / 2f) / oldH.toFloat()).coerceIn(0.05f, 0.95f)
             val (w, h) = constrainSize(imgWidthPx)
             if (w != imgWidthPx || h != imgHeightPx) {
@@ -627,9 +656,12 @@ class PinnedWindowController(
                 imgHeightPx = h
                 syncImageViewSize()
             }
+            val newOffset = imageOffsetInRoot(imgWidthPx, controlsVisible)
             val minVisible = (44 * density).roundToInt()
-            lp.x = (newW * xFrac - imgWidthPx / 2f).roundToInt().coerceIn(-imgWidthPx + minVisible, newW - minVisible)
-            lp.y = (newH * yFrac - imgHeightPx / 2f).roundToInt().coerceIn(statusBarTopInset(), (newH - minVisible).coerceAtLeast(statusBarTopInset()))
+            lp.x = (newW * xFrac - imgWidthPx / 2f - newOffset).roundToInt()
+                .coerceIn(-imgWidthPx + minVisible, newW - minVisible)
+            lp.y = (newH * yFrac - imgHeightPx / 2f).roundToInt()
+                .coerceIn(statusBarTopInset(), (newH - minVisible).coerceAtLeast(statusBarTopInset()))
             if (controlsVisible) {
                 ensureToolbarFitsOnScreen(lp)
             }
@@ -710,8 +742,8 @@ class PinnedWindowController(
             cornerRadius = 6f * density
             setColor(Color.WHITE)
             setStroke(
-                ((if (highlighted) 2f else 1.2f) * density).roundToInt(),
-                if (highlighted) Color.parseColor("#EF4444") else Color.parseColor("#CBD5E1")
+                ((if (highlighted) 2f else 1.5f) * density).roundToInt(),
+                Color.WHITE
             )
         }
     }

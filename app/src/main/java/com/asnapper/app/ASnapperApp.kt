@@ -32,7 +32,7 @@ class ASnapperApp : Application() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isCapturing = false
-    private var lastCornerTriggerUptimeMs = 0L
+    private var lastGestureTriggerUptimeMs = 0L
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
@@ -47,7 +47,7 @@ class ASnapperApp : Application() {
     private val serviceSyncListener = object : LSPosedServiceManager.ServiceStateListener {
         override fun onServiceStateChanged(service: XposedService?) {
             if (service != null) {
-                syncCornerGestureConfig()
+                syncGestureConfig()
             }
         }
     }
@@ -62,7 +62,7 @@ class ASnapperApp : Application() {
 
         LSPosedServiceManager.init()
         LSPosedServiceManager.addListener(serviceSyncListener, notifyImmediately = true)
-        syncCornerGestureConfig()
+        syncGestureConfig()
 
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         dm.registerDisplayListener(displayListener, mainHandler)
@@ -93,17 +93,15 @@ class ASnapperApp : Application() {
     }
 
     /**
-     * Persists corner-swipe gesture settings to LSPosed RemotePreferences + RemoteFile (for
+     * Persists two-finger swipe-down settings to LSPosed RemotePreferences + RemoteFile (for
      * immediate post-boot activation inside system_server) and pushes them over the Binder bridge.
      */
-    fun syncCornerGestureConfig() {
-        val enabled = prefs.cornerSwipeEnabled
-        val mode = prefs.cornerSwipeMode
-        val zoneDp = prefs.cornerZoneSizeDp
-        val distDp = prefs.cornerSwipeDistanceDp
+    fun syncGestureConfig() {
+        val enabled = prefs.twoFingerSwipeEnabled
+        val distDp = prefs.twoFingerSwipeDistanceDp
 
-        LSPosedServiceManager.syncCornerGesturePrefs(enabled, mode, zoneDp, distDp)
-        LSPosedBridgeClient.syncGestureConfig(enabled, mode, zoneDp, distDp)
+        LSPosedServiceManager.syncTwoFingerGesturePrefs(enabled, distDp)
+        LSPosedBridgeClient.syncGestureConfig(enabled, distDp)
     }
 
     fun syncOverlayServices() {
@@ -116,13 +114,13 @@ class ASnapperApp : Application() {
     }
 
     /**
-     * Deduplicated entry point for corner-swipe triggers arriving via either
-     * [ASnapperForegroundService] or [com.asnapper.app.service.CornerCaptureActivity].
+     * Deduplicated entry point for two-finger swipe triggers arriving via either
+     * [ASnapperForegroundService] or [com.asnapper.app.service.GestureCaptureActivity].
      */
-    fun triggerCornerSwipeCapture(extraDelayMs: Long = 0L) {
+    fun triggerGestureSwipeCapture(extraDelayMs: Long = 0L) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastCornerTriggerUptimeMs < 900L) return
-        lastCornerTriggerUptimeMs = now
+        if (now - lastGestureTriggerUptimeMs < 900L) return
+        lastGestureTriggerUptimeMs = now
         triggerScreenshot(extraDelayMs = extraDelayMs)
     }
 

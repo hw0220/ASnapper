@@ -54,7 +54,7 @@
             android:theme="@style/Theme.ASnapper.DialogOverlay" />
 
         <activity
-            android:name=".service.CornerCaptureActivity"
+            android:name=".service.GestureCaptureActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:finishOnTaskLaunch="true"

@@ -20,16 +20,16 @@ import com.asnapper.app.xposed.LSPosedBridgeClient
  * cold-service startup gate, unfreezes the app in `OplusHansManager`, clears `FLAG_STOPPED`,
  * triggers the screenshot cleanly, and immediately finishes without visual flash or Recents entry.
  */
-class CornerCaptureActivity : Activity() {
+class GestureCaptureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LSPosedBridgeClient.ackCornerSwipeAsync()
+        LSPosedBridgeClient.ackGestureSwipeAsync()
 
         val app = ASnapperApp.from(this)
         vibrateLight()
-        app.syncCornerGestureConfig()
-        app.triggerCornerSwipeCapture(extraDelayMs = 120L)
+        app.syncGestureConfig()
+        app.triggerGestureSwipeCapture(extraDelayMs = 120L)
 
         finish()
         disableTransitions()

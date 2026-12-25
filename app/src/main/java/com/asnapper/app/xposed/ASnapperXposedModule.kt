@@ -40,13 +40,13 @@ import java.util.concurrent.TimeUnit
  * Scope: `system` (system_server).
  * - Hooks `WindowManagerService.onTransact` to expose a UID-verified Binder bridge for full-screen
  *   capture (including optional FLAG_SECURE layers), status-bar shade collapse, config sync, and ACK.
- * - Hooks `PointerEventDispatcher.onInputEvent` to recognize bottom-left / bottom-right inward
- *   corner swipes immediately after device boot (zero visible overlay) and pilfers the active
- *   touch stream upon trigger so Launcher Recents / system gestures cancel cleanly.
+ * - Hooks `PointerEventDispatcher.onInputEvent` to recognize global two-finger swipe-down gestures
+ *   from anywhere on screen immediately after device boot (zero visible overlay) and pilfers the
+ *   active touch stream upon trigger so underlying apps / notification shade cancel cleanly.
  * - Includes ColorOS 16/17 (OnePlus / OPPO `OplusAppStartupManager` & `OplusStartupStrategy`)
- *   scoped cold-start bypass + automatic `CornerCaptureActivity` trampoline fallback so corner
- *   swipes reliably wake ASnapper even immediately after reboot or Hans background freeze.
- * - Persists corner-swipe settings via libxposed RemotePreferences + RemoteFile fallback and
+ *   scoped cold-start bypass + automatic `GestureCaptureActivity` trampoline fallback so gestures
+ *   reliably wake ASnapper even immediately after reboot or Hans background freeze.
+ * - Persists gesture settings via libxposed RemotePreferences + RemoteFile fallback and
  *   supports API 102 Hot Reload.
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
@@ -67,7 +67,7 @@ class ASnapperXposedModule : XposedModule() {
     @Volatile
     private var cachedInputManager: Any? = null
 
-    private val cornerSwipeDetector = CornerSwipeDetector()
+    private val twoFingerSwipeDetector = TwoFingerSwipeDetector()
 
     @Volatile
     private var remotePrefs: SharedPreferences? = null
@@ -83,9 +83,9 @@ class ASnapperXposedModule : XposedModule() {
 
     /** Short window (uptime ms) during which ColorOS startup bypass hooks allow waking ASnapper. */
     @Volatile
-    private var cornerWakeDeadlineUptimeMs: Long = 0L
+    private var gestureWakeDeadlineUptimeMs: Long = 0L
 
-    /** Last uptime ms when ASnapper app acknowledged a corner swipe or invoked capture. */
+    /** Last uptime ms when ASnapper app acknowledged a gesture swipe or invoked capture. */
     @Volatile
     private var lastAppAckUptimeMs: Long = 0L
 
@@ -140,10 +140,8 @@ class ASnapperXposedModule : XposedModule() {
 
         val state = Bundle().apply {
             putInt(STATE_GENERATION, moduleGeneration)
-            putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, cornerSwipeDetector.enabled)
-            putInt(ASnapperBridgeProtocol.KEY_CORNER_MODE, cornerSwipeDetector.cornerMode)
-            putInt(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP, cornerSwipeDetector.zoneSizeDp)
-            putInt(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP, cornerSwipeDetector.swipeDistanceDp)
+            putBoolean(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED, twoFingerSwipeDetector.enabled)
+            putInt(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP, twoFingerSwipeDetector.swipeDistanceDp)
         }
         param.setSavedInstanceState(state)
         log(Log.INFO, TAG, "ASnapper hot-reloading from generation $moduleGeneration")
@@ -161,23 +159,15 @@ class ASnapperXposedModule : XposedModule() {
 
         val prevState = param.savedInstanceState as? Bundle
         moduleGeneration = (prevState?.getInt(STATE_GENERATION, 1) ?: 1) + 1
-        if (prevState != null) {
-            cornerSwipeDetector.updateConfig(
+        if (prevState != null && prevState.containsKey(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED)) {
+            twoFingerSwipeDetector.updateConfig(
                 enabled = prevState.getBoolean(
-                    ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
-                ),
-                cornerMode = prevState.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_MODE,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
-                ),
-                zoneSizeDp = prevState.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
+                    ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED,
+                    ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_ENABLED
                 ),
                 swipeDistanceDp = prevState.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
+                    ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_DISTANCE_DP
                 )
             )
             remoteConfigLoaded = true
@@ -231,15 +221,15 @@ class ASnapperXposedModule : XposedModule() {
     private fun ensureTriggerExecutor() {
         if (triggerExecutor == null || triggerExecutor?.isShutdown == true) {
             triggerExecutor = Executors.newSingleThreadScheduledExecutor { r ->
-                Thread(r, "ASnapper-CornerTrigger").apply { isDaemon = true }
+                Thread(r, "ASnapper-GestureTrigger").apply { isDaemon = true }
             }
         }
     }
 
     /**
-     * Loads corner-swipe config from both RemotePreferences and RemoteFile (the RemoteFile path
-     * works around Vector API 102 issue #1083 where system_server RemotePreferences listeners may
-     * miss updates).
+     * Loads two-finger swipe-down config from both RemotePreferences and RemoteFile (the RemoteFile
+     * path works around Vector API 102 issue #1083 where system_server RemotePreferences listeners
+     * may miss updates).
      */
     private fun initRemoteConfig() {
         if ((frameworkProperties and XposedInterface.PROP_CAP_REMOTE) == 0L) return
@@ -247,10 +237,8 @@ class ASnapperXposedModule : XposedModule() {
         try {
             val sp = getRemotePreferences(ASnapperBridgeProtocol.REMOTE_PREFS_GROUP)
             remotePrefs = sp
-            if (sp.contains(ASnapperBridgeProtocol.KEY_CORNER_ENABLED) ||
-                sp.contains(ASnapperBridgeProtocol.KEY_CORNER_MODE) ||
-                sp.contains(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP) ||
-                sp.contains(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP)
+            if (sp.contains(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED) ||
+                sp.contains(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP)
             ) {
                 applyRemotePrefs(sp)
                 remoteConfigLoaded = true
@@ -260,7 +248,6 @@ class ASnapperXposedModule : XposedModule() {
             log(Log.WARN, TAG, "RemotePreferences unavailable, trying RemoteFile fallback", t)
         }
 
-        // Also read RemoteFile (more reliable on Vector/LSPosed API 102 across reboots)
         if (loadConfigFromRemoteFile()) {
             remoteConfigLoaded = true
         }
@@ -275,20 +262,18 @@ class ASnapperXposedModule : XposedModule() {
                     BufferedReader(InputStreamReader(fis, Charsets.UTF_8)).use { reader ->
                         props.load(reader)
                     }
-                    if (props.isEmpty) return false
-                    val enabled = props.getProperty(ASnapperBridgeProtocol.KEY_CORNER_ENABLED)
+                    if (!props.containsKey(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED) &&
+                        !props.containsKey(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP)
+                    ) {
+                        return false
+                    }
+                    val enabled = props.getProperty(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED)
                         ?.toBooleanStrictOrNull()
-                        ?: ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
-                    val mode = props.getProperty(ASnapperBridgeProtocol.KEY_CORNER_MODE)
+                        ?: ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_ENABLED
+                    val distDp = props.getProperty(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP)
                         ?.toIntOrNull()
-                        ?: ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
-                    val zoneDp = props.getProperty(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP)
-                        ?.toIntOrNull()
-                        ?: ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
-                    val distDp = props.getProperty(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP)
-                        ?.toIntOrNull()
-                        ?: ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
-                    cornerSwipeDetector.updateConfig(enabled, mode, zoneDp, distDp)
+                        ?: ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_DISTANCE_DP
+                    twoFingerSwipeDetector.updateConfig(enabled, distDp)
                     true
                 }
             }
@@ -299,22 +284,14 @@ class ASnapperXposedModule : XposedModule() {
 
     private fun applyRemotePrefs(sp: SharedPreferences) {
         try {
-            cornerSwipeDetector.updateConfig(
+            twoFingerSwipeDetector.updateConfig(
                 enabled = sp.getBoolean(
-                    ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
-                ),
-                cornerMode = sp.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_MODE,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
-                ),
-                zoneSizeDp = sp.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
+                    ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED,
+                    ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_ENABLED
                 ),
                 swipeDistanceDp = sp.getInt(
-                    ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
-                    ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
+                    ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_TWO_FINGER_DISTANCE_DP
                 )
             )
         } catch (_: Throwable) {
@@ -358,7 +335,7 @@ class ASnapperXposedModule : XposedModule() {
             log(
                 Log.INFO,
                 TAG,
-                "Installed corner-swipe pointer hook on $POINTER_DISPATCHER_CLASS_NAME#onInputEvent (gen=$moduleGeneration)"
+                "Installed two-finger swipe pointer hook on $POINTER_DISPATCHER_CLASS_NAME#onInputEvent (gen=$moduleGeneration)"
             )
         } catch (t: Throwable) {
             pointerHookInstalled = false
@@ -372,7 +349,7 @@ class ASnapperXposedModule : XposedModule() {
      * On ColorOS 17 (OnePlus 13), `OplusAppStartupManager` intercepts cold-starting third-party
      * Services/Activities before the app has ever been opened after reboot (silently returning
      * null from `startForegroundServiceAsUser`). These hooks ONLY activate for `com.asnapper.app`
-     * during the brief 6-second wake window right after a real bottom-corner inward swipe.
+     * during the brief 6-second wake window right after a real two-finger swipe-down trigger.
      * On non-ColorOS devices, these classes do not exist and this method is a silent no-op.
      */
     private fun installColorOsStartupBypassHooks(classLoader: ClassLoader) {
@@ -464,14 +441,14 @@ class ASnapperXposedModule : XposedModule() {
 
     private fun createColorOsGateBypassHooker(bypassResult: Boolean): XposedInterface.Hooker =
         XposedInterface.Hooker { chain ->
-            if (isWithinCornerWakeWindow() && argsTargetASnapper(chain.args)) {
+            if (isWithinGestureWakeWindow() && argsTargetASnapper(chain.args)) {
                 return@Hooker bypassResult
             }
             chain.proceed()
         }
 
-    private fun isWithinCornerWakeWindow(): Boolean =
-        SystemClock.uptimeMillis() <= cornerWakeDeadlineUptimeMs
+    private fun isWithinGestureWakeWindow(): Boolean =
+        SystemClock.uptimeMillis() <= gestureWakeDeadlineUptimeMs
 
     private fun argsTargetASnapper(args: List<Any?>): Boolean {
         for (arg in args) {
@@ -480,7 +457,7 @@ class ASnapperXposedModule : XposedModule() {
                     val cmpPkg = arg.component?.packageName
                     if (cmpPkg == ASnapperBridgeProtocol.MODULE_PACKAGE ||
                         arg.`package` == ASnapperBridgeProtocol.MODULE_PACKAGE ||
-                        arg.action == ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE
+                        arg.action == ASnapperBridgeProtocol.ACTION_GESTURE_SWIPE_CAPTURE
                     ) {
                         return true
                     }
@@ -511,12 +488,12 @@ class ASnapperXposedModule : XposedModule() {
         val inputEvent = chain.getArg(0) as? InputEvent
         if (inputEvent != null) {
             try {
-                cornerSwipeDetector.onInputEvent(
+                twoFingerSwipeDetector.onInputEvent(
                     event = inputEvent,
                     contextProvider = { resolveSystemContext() },
                     onTrigger = {
                         pilferPointerEventDispatcher(chain.thisObject)
-                        dispatchCornerSwipeCaptureAsync()
+                        dispatchGestureCaptureAsync()
                     }
                 )
             } catch (_: Throwable) {
@@ -527,8 +504,8 @@ class ASnapperXposedModule : XposedModule() {
 
     /**
      * Immediately pilfers the in-flight pointer stream on `PointerEventDispatcher`'s input monitor
-     * channel so Android's `InputDispatcher` delivers `ACTION_CANCEL` to Launcher's Recents /
-     * Overview gesture monitor, assistant corner monitors, and underlying apps.
+     * channel so Android's `InputDispatcher` delivers `ACTION_CANCEL` to underlying apps and
+     * system gesture monitors (preventing scroll jumps or notification shade pulls).
      */
     private fun pilferPointerEventDispatcher(dispatcher: Any?) {
         if (dispatcher == null) return
@@ -578,7 +555,6 @@ class ASnapperXposedModule : XposedModule() {
 
     private fun resolveInputManager(): Any? {
         cachedInputManager?.let { return it }
-        // 1. Direct in-process InputManagerService via WindowManagerService.mInputManager
         val wms = cachedWms
         if (wms != null) {
             var cur: Class<*>? = wms.javaClass
@@ -596,7 +572,6 @@ class ASnapperXposedModule : XposedModule() {
                 cur = cur.superclass
             }
         }
-        // 2. Fallback: IInputManager service via ServiceManager
         return try {
             val sm = Class.forName("android.os.ServiceManager")
             val binder = sm.getMethod("getService", String::class.java).invoke(null, "input") as? IBinder
@@ -610,7 +585,7 @@ class ASnapperXposedModule : XposedModule() {
         }
     }
 
-    private fun dispatchCornerSwipeCaptureAsync() {
+    private fun dispatchGestureCaptureAsync() {
         val exec = triggerExecutor ?: return
         try {
             exec.execute {
@@ -618,7 +593,7 @@ class ASnapperXposedModule : XposedModule() {
                 if (!remoteConfigLoaded) {
                     if (loadConfigFromRemoteFile()) {
                         remoteConfigLoaded = true
-                        if (!cornerSwipeDetector.enabled) {
+                        if (!twoFingerSwipeDetector.enabled) {
                             lastWakeStatus = "配置为已关闭"
                             return@execute
                         }
@@ -628,12 +603,12 @@ class ASnapperXposedModule : XposedModule() {
                 val ctx = resolveSystemContext()
                 if (ctx == null) {
                     lastWakeStatus = "系统Context不可用"
-                    log(Log.WARN, TAG, "Corner swipe triggered but system Context is unavailable")
+                    log(Log.WARN, TAG, "Two-finger swipe triggered but system Context is unavailable")
                     return@execute
                 }
 
                 val dispatchUptime = SystemClock.uptimeMillis()
-                cornerWakeDeadlineUptimeMs = dispatchUptime + WAKE_WINDOW_MS
+                gestureWakeDeadlineUptimeMs = dispatchUptime + WAKE_WINDOW_MS
 
                 val identity = Binder.clearCallingIdentity()
                 try {
@@ -641,7 +616,7 @@ class ASnapperXposedModule : XposedModule() {
                     // Best-effort unfreeze & temporary FGS power allowlist before waking ASnapper
                     prepareTargetAppForWakeup(ctx, userHandle)
 
-                    val serviceIntent = Intent(ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE).apply {
+                    val serviceIntent = Intent(ASnapperBridgeProtocol.ACTION_GESTURE_SWIPE_CAPTURE).apply {
                         component = ComponentName(
                             ASnapperBridgeProtocol.MODULE_PACKAGE,
                             ASnapperBridgeProtocol.FOREGROUND_SERVICE_CLASS
@@ -653,12 +628,12 @@ class ASnapperXposedModule : XposedModule() {
                     if (startedComponent != null) {
                         lastWakeStatus = "服务唤醒中"
                         // Watchdog: if ColorOS/Hans still deferred or dropped service start (or FGS
-                        // failed in cold background), launch zero-flicker CornerCaptureActivity.
+                        // failed in cold background), launch zero-flicker GestureCaptureActivity.
                         exec.schedule({
                             if (lastAppAckUptimeMs < dispatchUptime) {
                                 val retryId = Binder.clearCallingIdentity()
                                 try {
-                                    cornerWakeDeadlineUptimeMs = SystemClock.uptimeMillis() + WAKE_WINDOW_MS
+                                    gestureWakeDeadlineUptimeMs = SystemClock.uptimeMillis() + WAKE_WINDOW_MS
                                     val ok = startTrampolineActivityForCurrentUser(ctx, userHandle)
                                     lastWakeStatus = if (ok) "冷启动通道唤醒成功" else "冷启动通道唤醒失败"
                                     log(
@@ -677,8 +652,6 @@ class ASnapperXposedModule : XposedModule() {
                             }
                         }, FALLBACK_ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     } else {
-                        // ColorOS OplusAppStartupManager silently returned null or service call failed;
-                        // immediately wake via zero-flicker trampoline Activity.
                         val ok = startTrampolineActivityForCurrentUser(ctx, userHandle)
                         lastWakeStatus = if (ok) "冷启动通道立即唤醒成功" else "唤醒失败"
                         log(
@@ -689,7 +662,7 @@ class ASnapperXposedModule : XposedModule() {
                     }
                 } catch (t: Throwable) {
                     lastWakeStatus = "唤醒异常:${t.javaClass.simpleName}"
-                    log(Log.ERROR, TAG, "Failed to wake ASnapper on corner swipe", t)
+                    log(Log.ERROR, TAG, "Failed to wake ASnapper on two-finger swipe", t)
                 } finally {
                     Binder.restoreCallingIdentity(identity)
                 }
@@ -721,7 +694,6 @@ class ASnapperXposedModule : XposedModule() {
             val deviceIdle = localServices.getMethod("getService", Class::class.java)
                 .invoke(null, deviceIdleClass)
             if (deviceIdle != null) {
-                // Try addPowerSaveTempWhitelistApp(int callingUid, String packageName, long durationMs, int userId, boolean sync, int reasonCode, String reason)
                 val methods = deviceIdleClass.methods.filter { it.name == "addPowerSaveTempWhitelistApp" }
                 for (m in methods) {
                     val p = m.parameterTypes
@@ -741,8 +713,8 @@ class ASnapperXposedModule : XposedModule() {
                             10_000L,
                             userId,
                             false,
-                            305, // REASON_OTHER / shell-equivalent system trigger
-                            "asnapper_corner_swipe"
+                            305,
+                            "asnapper_two_finger_swipe"
                         )
                         break
                     }
@@ -763,7 +735,7 @@ class ASnapperXposedModule : XposedModule() {
                             m.parameterTypes[0] == Int::class.javaPrimitiveType &&
                             m.parameterTypes[1] == String::class.java
                     }
-                    unfreezeMethod?.invoke(hansInstance, appUid, "asnapper_corner_swipe")
+                    unfreezeMethod?.invoke(hansInstance, appUid, "asnapper_two_finger_swipe")
                 }
             } catch (_: Throwable) {
             }
@@ -794,7 +766,7 @@ class ASnapperXposedModule : XposedModule() {
     }
 
     private fun startTrampolineActivityForCurrentUser(ctx: Context, userHandle: UserHandle): Boolean {
-        val intent = Intent(ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE).apply {
+        val intent = Intent(ASnapperBridgeProtocol.ACTION_GESTURE_SWIPE_CAPTURE).apply {
             component = ComponentName(
                 ASnapperBridgeProtocol.MODULE_PACKAGE,
                 ASnapperBridgeProtocol.TRAMPOLINE_ACTIVITY_CLASS
@@ -897,7 +869,7 @@ class ASnapperXposedModule : XposedModule() {
 
     private fun createWmsTransactHooker(): XposedInterface.Hooker = XposedInterface.Hooker { chain ->
         // Capture WindowManagerService instance & mContext once on the earliest boot transaction so
-        // CornerSwipeDetector and pilferPointers work immediately after boot before the app opens.
+        // TwoFingerSwipeDetector and pilferPointers work immediately after boot before the app opens.
         if (cachedWms == null || cachedSystemContext == null) {
             val wmsObj = chain.thisObject
             if (wmsObj != null && wmsObj.javaClass.name.contains("WindowManagerService")) {
@@ -954,15 +926,13 @@ class ASnapperXposedModule : XposedModule() {
                 ASnapperBridgeProtocol.CMD_COLLAPSE_SHADE -> handleCollapseShade(wms, reply)
                 ASnapperBridgeProtocol.CMD_UPDATE_GESTURE_CONFIG -> {
                     val enabled = data.readInt() != 0
-                    val mode = data.readInt()
-                    val zoneDp = data.readInt()
                     val distDp = data.readInt()
-                    cornerSwipeDetector.updateConfig(enabled, mode, zoneDp, distDp)
+                    twoFingerSwipeDetector.updateConfig(enabled, distDp)
                     remoteConfigLoaded = true
                     reply.writeNoException()
                     reply.writeInt(ASnapperBridgeProtocol.STATUS_OK)
                 }
-                ASnapperBridgeProtocol.CMD_ACK_CORNER_SWIPE -> {
+                ASnapperBridgeProtocol.CMD_ACK_GESTURE_SWIPE -> {
                     lastAppAckUptimeMs = SystemClock.uptimeMillis()
                     reply.writeNoException()
                     reply.writeInt(ASnapperBridgeProtocol.STATUS_OK)
@@ -996,7 +966,7 @@ class ASnapperXposedModule : XposedModule() {
         reply.writeString(SystemScreenCapturer.lastSucceededRoute)
         reply.writeInt(if (pointerHookInstalled) 1 else 0)
         reply.writeInt(colorOsBypassHookCount)
-        reply.writeInt(cornerSwipeDetector.triggerCount)
+        reply.writeInt(twoFingerSwipeDetector.triggerCount)
         reply.writeString(lastWakeStatus)
     }
 

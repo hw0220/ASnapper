@@ -124,10 +124,8 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
         }
     }
 
-    fun syncCornerGesturePrefs(
+    fun syncTwoFingerGesturePrefs(
         enabled: Boolean,
-        cornerMode: Int,
-        zoneSizeDp: Int,
         swipeDistanceDp: Int
     ): Boolean {
         val svc = service ?: return false
@@ -136,10 +134,8 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
         try {
             svc.getRemotePreferences(ASnapperBridgeProtocol.REMOTE_PREFS_GROUP)
                 .edit()
-                .putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, enabled)
-                .putInt(ASnapperBridgeProtocol.KEY_CORNER_MODE, cornerMode)
-                .putInt(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP, zoneSizeDp)
-                .putInt(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP, swipeDistanceDp)
+                .putBoolean(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED, enabled)
+                .putInt(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP, swipeDistanceDp)
                 .apply()
             anySucceeded = true
         } catch (_: Throwable) {
@@ -152,10 +148,8 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
                 java.io.FileOutputStream(pfd.fileDescriptor).use { fos ->
                     fos.channel.truncate(0)
                     val payload = buildString {
-                        append(ASnapperBridgeProtocol.KEY_CORNER_ENABLED).append('=').append(enabled).append('\n')
-                        append(ASnapperBridgeProtocol.KEY_CORNER_MODE).append('=').append(cornerMode).append('\n')
-                        append(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP).append('=').append(zoneSizeDp).append('\n')
-                        append(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP).append('=').append(swipeDistanceDp).append('\n')
+                        append(ASnapperBridgeProtocol.KEY_TWO_FINGER_ENABLED).append('=').append(enabled).append('\n')
+                        append(ASnapperBridgeProtocol.KEY_TWO_FINGER_DISTANCE_DP).append('=').append(swipeDistanceDp).append('\n')
                     }
                     fos.write(payload.toByteArray(Charsets.UTF_8))
                     fos.flush()

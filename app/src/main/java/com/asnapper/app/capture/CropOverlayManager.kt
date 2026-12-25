@@ -20,6 +20,7 @@ import com.asnapper.app.ASnapperApp
 import com.asnapper.app.R
 import com.asnapper.app.editor.ImageEditorActivity
 import com.asnapper.app.ocr.OcrResultActivity
+import com.asnapper.app.ui.HistoryPickerActivity
 
 class CropOverlayManager(private val context: Context) {
 
@@ -84,7 +85,7 @@ class CropOverlayManager(private val context: Context) {
                 textSize = 13.5f
                 setTextColor(if (highlight) Color.parseColor("#60A5FA") else Color.WHITE)
                 if (highlight) setTypeface(null, Typeface.BOLD)
-                val pH = (11 * density).toInt()
+                val pH = (9 * density).toInt()
                 val pV = (6 * density).toInt()
                 setPadding(pH, pV, pH, pV)
                 setOnClickListener { onClick() }
@@ -114,6 +115,10 @@ class CropOverlayManager(private val context: Context) {
             val file = app.historyRepo.saveToHistory(cropped)
             dismiss()
             ImageEditorActivity.start(context, file.absolutePath, pinId = null)
+        })
+        actionBar.addView(makeActionButton("历史") {
+            dismiss()
+            HistoryPickerActivity.start(context, pinId = null)
         })
         actionBar.addView(makeActionButton("贴图", highlight = true) {
             val (cropped, _) = extractCropped()
