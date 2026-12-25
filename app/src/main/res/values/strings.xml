@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PinSnap</string>
+    <string name="app_name">ASnapper</string>
     <string name="xposed_module_desc">基于 LSPosed (API 102) 的系统级免弹窗截屏与常驻悬浮贴图工具，无需无障碍服务并支持截取受保护页面。</string>
-    <string name="tile_label">PinSnap</string>
+    <string name="tile_label">ASnapper</string>
 </resources>

@@ -6,6 +6,6 @@ plugins {
 // Keep Gradle build intermediates outside cloud-sync directories when C:/Android is present on Windows
 if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) && java.io.File("C:/Android").exists()) {
     allprojects {
-        layout.buildDirectory.set(java.io.File("C:/Android/builds/PinSnap/${project.name}"))
+        layout.buildDirectory.set(java.io.File("C:/Android/builds/ASnapper/${project.name}"))
     }
 }

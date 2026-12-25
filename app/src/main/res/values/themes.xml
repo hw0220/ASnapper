@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PinSnap" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.ASnapper" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorPrimaryDark">@color/primary_dark</item>
         <item name="colorOnPrimary">#FFFFFF</item>
@@ -9,14 +9,14 @@
         <item name="android:windowBackground">@color/surface_bg</item>
     </style>
 
-    <style name="Theme.PinSnap.Fullscreen" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.ASnapper.Fullscreen" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="android:statusBarColor">@color/editor_bg</item>
         <item name="android:navigationBarColor">@color/editor_bg</item>
         <item name="android:windowBackground">@color/editor_bg</item>
     </style>
 
-    <style name="Theme.PinSnap.DialogOverlay" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.ASnapper.DialogOverlay" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PinSnap"
+rootProject.name = "ASnapper"
 include(":app")

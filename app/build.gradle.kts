@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.pinsnap.app"
+    namespace = "com.asnapper.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.pinsnap.app"
+        applicationId = "com.asnapper.app"
         minSdk = 30
         targetSdk = 35
         versionCode = 11

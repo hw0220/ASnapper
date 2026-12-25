@@ -34,7 +34,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="PinSnap"
+                    android:text="ASnapper"
                     android:textColor="@color/text_primary"
                     android:textSize="24sp"
                     android:textStyle="bold" />
@@ -273,7 +273,7 @@
                     android:id="@+id/tvLspGuideText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 PinSnap，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
+                    android:text="LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 ASnapper，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
                     android:textColor="@color/primary_dark"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -693,7 +693,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="4dp"
-                android:text="• 单指拖动图片中间：自由移动贴图位置\n• 拖动图片四个蓝色角标：无需打开菜单，随时放大缩小\n• 双击贴图：显示关闭按钮 (×) 和菜单栏（编辑 / 提字 / 历史 / 分享 / 透明 / 贴边 / 锁定 / 复制 / 保存）\n• 历史菜单：可选择历史截图「一起显示」或「替换当前贴图」\n• 下拉快捷开关：可在快捷面板添加「PinSnap」磁贴"
+                android:text="• 单指拖动图片中间：自由移动贴图位置\n• 拖动图片四个蓝色角标：无需打开菜单，随时放大缩小\n• 双击贴图：显示关闭按钮 (×) 和菜单栏（编辑 / 提字 / 历史 / 分享 / 透明 / 贴边 / 锁定 / 复制 / 保存）\n• 历史菜单：可选择历史截图「一起显示」或「替换当前贴图」\n• 下拉快捷开关：可在快捷面板添加「ASnapper」磁贴"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>

@@ -1,0 +1,128 @@
+package com.asnapper.app.xposed
+
+import io.github.libxposed.service.HookedTarget
+import io.github.libxposed.service.HotReloadResult
+import io.github.libxposed.service.XposedService
+import io.github.libxposed.service.XposedServiceHelper
+import java.util.concurrent.CopyOnWriteArraySet
+
+/**
+ * Manages the `libxposed:service` (API 102) connection between the ASnapper module app and the
+ * LSPosed framework for status reporting, `system` scope checks/requests, and API 102 Hot Reload.
+ */
+object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
+
+    interface ServiceStateListener {
+        fun onServiceStateChanged(service: XposedService?)
+    }
+
+    @Volatile
+    var service: XposedService? = null
+        private set
+
+    @Volatile
+    private var registered = false
+
+    private val listeners = CopyOnWriteArraySet<ServiceStateListener>()
+
+    fun init() {
+        if (registered) return
+        registered = true
+        try {
+            XposedServiceHelper.registerListener(this)
+        } catch (_: Throwable) {
+            registered = false
+        }
+    }
+
+    fun addListener(listener: ServiceStateListener, notifyImmediately: Boolean = true) {
+        listeners.add(listener)
+        if (notifyImmediately) {
+            listener.onServiceStateChanged(service)
+        }
+    }
+
+    fun removeListener(listener: ServiceStateListener) {
+        listeners.remove(listener)
+    }
+
+    override fun onServiceBind(service: XposedService) {
+        this.service = service
+        notifyAllListeners(service)
+    }
+
+    override fun onServiceDied(service: XposedService) {
+        if (this.service === service) {
+            this.service = null
+        }
+        notifyAllListeners(null)
+    }
+
+    private fun notifyAllListeners(current: XposedService?) {
+        for (l in listeners) {
+            l.onServiceStateChanged(current)
+        }
+    }
+
+    fun isSystemInScope(): Boolean {
+        val svc = service ?: return false
+        return try {
+            svc.scope.contains(SYSTEM_SCOPE)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun requestSystemScope(callback: XposedService.OnScopeEventListener): Boolean {
+        val svc = service ?: return false
+        return try {
+            svc.requestScope(listOf(SYSTEM_SCOPE), callback)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun getRunningTargets(): List<HookedTarget> {
+        val svc = service ?: return emptyList()
+        if (svc.apiVersion < XposedService.API_102) return emptyList()
+        return try {
+            svc.runningTargets
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun hasStaleTarget(): Boolean = getRunningTargets().any { it.state == HookedTarget.State.STALE }
+
+    fun hotReloadTargets(
+        onResult: (HookedTarget, HotReloadResult) -> Unit,
+        onUnavailable: (String) -> Unit
+    ) {
+        val svc = service
+        if (svc == null) {
+            onUnavailable("未连接到 LSPosed 服务")
+            return
+        }
+        if (svc.apiVersion < XposedService.API_102) {
+            onUnavailable("当前框架 API ${svc.apiVersion} 不支持热重载（需要 API 102+）")
+            return
+        }
+        val targets = getRunningTargets()
+        if (targets.isEmpty()) {
+            onUnavailable("当前没有已注入的运行中目标进程（请先激活模块并重启一次）")
+            return
+        }
+        for (target in targets) {
+            try {
+                svc.hotReloadModule(target, null) { t, r ->
+                    onResult(t, r)
+                }
+            } catch (t: Throwable) {
+                onUnavailable("热重载调用失败：${t.localizedMessage ?: t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    const val SYSTEM_SCOPE = "system"
+}

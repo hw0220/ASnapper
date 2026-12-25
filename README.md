@@ -1,4 +1,4 @@
-# PinSnap（贴图截屏 · LSPosed API 102 版）
+# ASnapper（贴图截屏 · LSPosed API 102 版）
 
 一款基于 **Modern Xposed API（libxposed API 102）** 的轻量、高效原生 Android（Kotlin）系统级截屏与悬浮贴图工具——把桌面端 **Snipaste / PixPin** 的「秒截 + 常驻贴图 + 标注 + 离线提字」体验带到手机上，已深度适配 **Samsung One UI** 与 **OPPO / 一加 ColorOS**。
 
@@ -50,7 +50,7 @@
 ## 模块使用要求
 
 1. 已安装支持 **libxposed API 102** 的框架（如最新版 LSPosed / Vector 2.2+）。
-2. 在框架管理器中启用 **PinSnap**，确认作用域勾选 **系统框架（`system`）**。
+2. 在框架管理器中启用 **ASnapper**，确认作用域勾选 **系统框架（`system`）**。
 3. 首次启用重启一次设备；后续模块升级支持 **API 102 热重载**（也可在首页点击模块状态手动触发）。
 
 ---

@@ -15,7 +15,7 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b %ERRORLEVEL%
 )
 
-copy /Y "C:\Android\builds\PinSnap\app\outputs\apk\debug\app-debug.apk" "PinSnap-v1.6.0.apk" >nul
+copy /Y "C:\Android\builds\ASnapper\app\outputs\apk\debug\app-debug.apk" "ASnapper-v1.6.0.apk" >nul
 echo.
-echo [编译成功] 已生成安装包：PinSnap-v1.6.0.apk
+echo [编译成功] 已生成安装包：ASnapper-v1.6.0.apk
 pause

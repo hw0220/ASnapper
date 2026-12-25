@@ -105,7 +105,7 @@
     </LinearLayout>
 
     <!-- Main canvas -->
-    <com.pinsnap.app.editor.AnnotationCanvasView
+    <com.asnapper.app.editor.AnnotationCanvasView
         android:id="@+id/canvasView"
         android:layout_width="match_parent"
         android:layout_height="0dp"

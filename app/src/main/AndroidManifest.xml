@@ -11,14 +11,14 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:name=".PinSnapApp"
+        android:name=".ASnapperApp"
         android:allowBackup="true"
         android:description="@string/xposed_module_desc"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PinSnap"
+        android:theme="@style/Theme.ASnapper"
         tools:targetApi="35">
 
         <activity
@@ -37,24 +37,24 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.PinSnap.Fullscreen" />
+            android:theme="@style/Theme.ASnapper.Fullscreen" />
 
         <activity
             android:name=".ocr.OcrResultActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.PinSnap.DialogOverlay" />
+            android:theme="@style/Theme.ASnapper.DialogOverlay" />
 
         <activity
             android:name=".ui.HistoryPickerActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.PinSnap.DialogOverlay" />
+            android:theme="@style/Theme.ASnapper.DialogOverlay" />
 
         <service
-            android:name=".service.PinSnapForegroundService"
+            android:name=".service.ASnapperForegroundService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -63,7 +63,7 @@
         </service>
 
         <service
-            android:name=".service.PinSnapTileService"
+            android:name=".service.ASnapperTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_screenshot"
             android:label="@string/tile_label"
