@@ -2,7 +2,7 @@ package com.asnapper.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
+import com.asnapper.app.xposed.ASnapperBridgeProtocol
 
 class AppPrefs(context: Context) {
     private val sp: SharedPreferences =
@@ -12,64 +12,51 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_AUTO_START_BOOT, true)
         set(value) = sp.edit().putBoolean(KEY_AUTO_START_BOOT, value).apply()
 
-    var edgeHandleEnabled: Boolean
-        get() = sp.getBoolean(KEY_EDGE_ENABLED, true)
-        set(value) = sp.edit().putBoolean(KEY_EDGE_ENABLED, value).apply()
-
-    /** Horizontal position across available screen width (0.0f = left edge .. 1.0f = right edge). */
-    var edgeHandleXFraction: Float
-        get() = sp.getFloat(KEY_EDGE_X_FRACTION, 1.0f)
-        set(value) = sp.edit().putFloat(KEY_EDGE_X_FRACTION, value.coerceIn(0f, 1f)).apply()
-
-    /** Vertical position across available screen height (0.04f .. 0.94f). Default 0.68f avoids Samsung Edge Panel. */
-    var edgeHandleYFraction: Float
-        get() = sp.getFloat(KEY_EDGE_Y_FRACTION, 0.68f)
-        set(value) = sp.edit().putFloat(KEY_EDGE_Y_FRACTION, value.coerceIn(0.04f, 0.94f)).apply()
-
-    /** Handle length in dp (36 .. 160). */
-    var edgeHandleHeightDp: Int
-        get() = sp.getInt(KEY_EDGE_HEIGHT_DP, 76)
-        set(value) = sp.edit().putInt(KEY_EDGE_HEIGHT_DP, value.coerceIn(36, 160)).apply()
-
-    /** Handle thickness/width in dp (4 .. 32). */
-    var edgeHandleWidthDp: Int
-        get() = sp.getInt(KEY_EDGE_WIDTH_DP, 8)
-        set(value) = sp.edit().putInt(KEY_EDGE_WIDTH_DP, value.coerceIn(4, 32)).apply()
-
-    /** Custom ARGB color for the handle. */
-    var edgeHandleColor: Int
-        get() = sp.getInt(KEY_EDGE_COLOR, Color.parseColor("#2563EB"))
-        set(value) = sp.edit().putInt(KEY_EDGE_COLOR, value).apply()
-
-    /** Fade handle after inactivity. */
-    var edgeIdleFadeEnabled: Boolean
-        get() = sp.getBoolean(KEY_EDGE_IDLE_FADE, true)
-        set(value) = sp.edit().putBoolean(KEY_EDGE_IDLE_FADE, value).apply()
-
-    /** Active transparency percentage (0 = opaque .. 80 = 80% transparent). Default 12%. */
-    var edgeActiveTransparencyPct: Int
-        get() = sp.getInt(KEY_EDGE_ACTIVE_TRANS, 12)
-        set(value) = sp.edit().putInt(KEY_EDGE_ACTIVE_TRANS, value.coerceIn(0, 80)).apply()
-
-    /** Idle transparency percentage (0 = opaque .. 100 = completely invisible). Default 80%. */
-    var edgeIdleTransparencyPct: Int
-        get() = sp.getInt(KEY_EDGE_IDLE_TRANS, 80)
-        set(value) = sp.edit().putInt(KEY_EDGE_IDLE_TRANS, value.coerceIn(0, 100)).apply()
-
-    /** Seconds of inactivity before fading to idle transparency (1 .. 60). Default 10s. */
-    var edgeIdleDelaySec: Int
-        get() = sp.getInt(KEY_EDGE_IDLE_DELAY_SEC, 10)
-        set(value) = sp.edit().putInt(KEY_EDGE_IDLE_DELAY_SEC, value.coerceIn(1, 60)).apply()
+    /** Enable passive bottom-left / bottom-right inward corner swipe capture in system_server. */
+    var cornerSwipeEnabled: Boolean
+        get() = sp.getBoolean(
+            ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
+            ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
+        )
+        set(value) = sp.edit().putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, value).apply()
 
     /**
-     * Edge handle trigger mode:
-     * 0 = TRIGGER_BOTH (点击和滑动，默认)
-     * 1 = TRIGGER_TAP (仅点击)
-     * 2 = TRIGGER_SWIPE (仅滑动)
+     * Active bottom corner mode:
+     * 0 = CORNER_BOTH (左下角和右下角，默认)
+     * 1 = CORNER_LEFT (仅左下角)
+     * 2 = CORNER_RIGHT (仅右下角)
      */
-    var edgeTriggerMode: Int
-        get() = sp.getInt(KEY_EDGE_TRIGGER_MODE, TRIGGER_BOTH).coerceIn(0, 2)
-        set(value) = sp.edit().putInt(KEY_EDGE_TRIGGER_MODE, value.coerceIn(0, 2)).apply()
+    var cornerSwipeMode: Int
+        get() = sp.getInt(
+            ASnapperBridgeProtocol.KEY_CORNER_MODE,
+            ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
+        ).coerceIn(ASnapperBridgeProtocol.CORNER_BOTH, ASnapperBridgeProtocol.CORNER_RIGHT)
+        set(value) = sp.edit().putInt(
+            ASnapperBridgeProtocol.KEY_CORNER_MODE,
+            value.coerceIn(ASnapperBridgeProtocol.CORNER_BOTH, ASnapperBridgeProtocol.CORNER_RIGHT)
+        ).apply()
+
+    /** Bottom corner trigger zone width/height in dp (24 .. 120). Default 56dp. */
+    var cornerZoneSizeDp: Int
+        get() = sp.getInt(
+            ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
+            ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
+        ).coerceIn(ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP, ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP)
+        set(value) = sp.edit().putInt(
+            ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
+            value.coerceIn(ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP, ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP)
+        ).apply()
+
+    /** Minimum diagonal inward swipe distance in dp to trigger capture (32 .. 140). Default 64dp. */
+    var cornerSwipeDistanceDp: Int
+        get() = sp.getInt(
+            ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
+            ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
+        ).coerceIn(ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP, ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP)
+        set(value) = sp.edit().putInt(
+            ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
+            value.coerceIn(ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP, ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP)
+        ).apply()
 
     var areaCropEnabled: Boolean
         get() = sp.getBoolean(KEY_AREA_CROP, true)
@@ -97,22 +84,11 @@ class AppPrefs(context: Context) {
         set(value) = sp.edit().putBoolean(KEY_CAPTURE_SECURE_LAYERS, value).apply()
 
     companion object {
-        const val TRIGGER_BOTH = 0
-        const val TRIGGER_TAP = 1
-        const val TRIGGER_SWIPE = 2
+        const val CORNER_BOTH = ASnapperBridgeProtocol.CORNER_BOTH
+        const val CORNER_LEFT = ASnapperBridgeProtocol.CORNER_LEFT
+        const val CORNER_RIGHT = ASnapperBridgeProtocol.CORNER_RIGHT
 
         private const val KEY_AUTO_START_BOOT = "auto_start_boot"
-        private const val KEY_EDGE_ENABLED = "edge_enabled"
-        private const val KEY_EDGE_X_FRACTION = "edge_x_fraction"
-        private const val KEY_EDGE_Y_FRACTION = "edge_y_fraction"
-        private const val KEY_EDGE_HEIGHT_DP = "edge_height_dp"
-        private const val KEY_EDGE_WIDTH_DP = "edge_width_dp"
-        private const val KEY_EDGE_COLOR = "edge_color"
-        private const val KEY_EDGE_IDLE_FADE = "edge_idle_fade"
-        private const val KEY_EDGE_ACTIVE_TRANS = "edge_active_trans_pct"
-        private const val KEY_EDGE_IDLE_TRANS = "edge_idle_trans_pct"
-        private const val KEY_EDGE_IDLE_DELAY_SEC = "edge_idle_delay_sec"
-        private const val KEY_EDGE_TRIGGER_MODE = "edge_trigger_mode"
         private const val KEY_AREA_CROP = "area_crop"
         private const val KEY_AUTO_SAVE = "auto_save"
         private const val KEY_CAPTURE_DELAY = "capture_delay"

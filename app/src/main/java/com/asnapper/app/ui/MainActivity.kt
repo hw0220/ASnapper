@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
-import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +32,7 @@ import com.asnapper.app.data.HistoryItem
 import com.asnapper.app.databinding.ActivityMainBinding
 import com.asnapper.app.editor.ImageEditorActivity
 import com.asnapper.app.ocr.OcrResultActivity
+import com.asnapper.app.xposed.ASnapperBridgeProtocol
 import com.asnapper.app.xposed.LSPosedBridgeClient
 import com.asnapper.app.xposed.LSPosedServiceManager
 import io.github.libxposed.service.HotReloadResult
@@ -43,19 +43,6 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
     private lateinit var binding: ActivityMainBinding
     private lateinit var app: ASnapperApp
     private lateinit var historyAdapter: HistoryAdapter
-
-    private val edgePalette = listOf(
-        Color.parseColor("#2563EB"), // Blue
-        Color.parseColor("#06B6D4"), // Cyan
-        Color.parseColor("#22C55E"), // Green
-        Color.parseColor("#F59E0B"), // Amber
-        Color.parseColor("#EF4444"), // Red
-        Color.parseColor("#EC4899"), // Pink
-        Color.parseColor("#A855F7"), // Purple
-        Color.parseColor("#FFFFFF"), // White
-        Color.parseColor("#1E293B")  // Dark Slate
-    )
-    private val edgeColorViews = mutableListOf<View>()
 
     private val historyListener: () -> Unit = {
         runOnUiThread { refreshHistory() }
@@ -146,7 +133,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         binding.pageHistory.visibility = if (tabId == R.id.nav_history) View.VISIBLE else View.GONE
 
         binding.tvHeaderSubtitle.text = when (tabId) {
-            R.id.nav_gesture -> "手势 · 悬浮手势条外观与交互"
+            R.id.nav_gesture -> "手势 · 底角内滑截屏与滑动范围"
             R.id.nav_capture -> "截屏 · 截屏策略、延时与触发"
             R.id.nav_history -> "记录 · 临时截图历史（最近 30 张）"
             else -> "概览 · 权限状态与快捷截屏"
@@ -446,51 +433,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             prefs.autoStartOnBoot = checked
         }
 
-        binding.switchEdgeHandle.isChecked = prefs.edgeHandleEnabled
-        binding.switchEdgeHandle.setOnCheckedChangeListener { _, checked ->
-            prefs.edgeHandleEnabled = checked
-            app.syncOverlayServices()
-        }
-
-        binding.btnTriggerTap.setOnClickListener {
-            prefs.edgeTriggerMode = AppPrefs.TRIGGER_TAP
-            refreshTriggerModeButtons()
-        }
-        binding.btnTriggerSwipe.setOnClickListener {
-            prefs.edgeTriggerMode = AppPrefs.TRIGGER_SWIPE
-            refreshTriggerModeButtons()
-        }
-        binding.btnTriggerBoth.setOnClickListener {
-            prefs.edgeTriggerMode = AppPrefs.TRIGGER_BOTH
-            refreshTriggerModeButtons()
-        }
-        refreshTriggerModeButtons()
-
-        binding.switchIdleFade.isChecked = prefs.edgeIdleFadeEnabled
-        binding.switchIdleFade.setOnCheckedChangeListener { _, checked ->
-            prefs.edgeIdleFadeEnabled = checked
-            app.edgeGestureManager.wakeUp()
-        }
-
-        binding.btnSideLeft.setOnClickListener {
-            prefs.edgeHandleXFraction = 0.0f
-            app.edgeGestureManager.updateLayoutFromPrefs()
-            Toast.makeText(this, "已归位到屏幕左侧（长按可拖到任意位置）", Toast.LENGTH_SHORT).show()
-        }
-        binding.btnSideCenter.setOnClickListener {
-            prefs.edgeHandleXFraction = 0.5f
-            prefs.edgeHandleYFraction = 0.5f
-            app.edgeGestureManager.updateLayoutFromPrefs()
-            Toast.makeText(this, "已移至屏幕中央（长按可拖到任意位置）", Toast.LENGTH_SHORT).show()
-        }
-        binding.btnSideRight.setOnClickListener {
-            prefs.edgeHandleXFraction = 1.0f
-            app.edgeGestureManager.updateLayoutFromPrefs()
-            Toast.makeText(this, "已归位到屏幕右侧（长按可拖到任意位置）", Toast.LENGTH_SHORT).show()
-        }
-
-        setupEdgeColorPicker()
-        setupEdgeSizeSliders()
+        setupCornerGestureSettings()
 
         binding.switchAreaCrop.isChecked = prefs.areaCropEnabled
         binding.switchAreaCrop.setOnCheckedChangeListener { _, checked ->
@@ -533,135 +476,99 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         refreshDelayButtons()
     }
 
-    private fun setupEdgeColorPicker() {
-        val density = resources.displayMetrics.density
-        val size = (30 * density).toInt()
-        val margin = (8 * density).toInt()
-        binding.edgeColorContainer.removeAllViews()
-        edgeColorViews.clear()
-
-        edgePalette.forEachIndexed { index, colorInt ->
-            val v = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                    marginEnd = margin
-                }
-                setOnClickListener {
-                    app.prefs.edgeHandleColor = colorInt
-                    app.edgeGestureManager.updateLayoutFromPrefs()
-                    refreshEdgeColorSelection(colorInt)
-                }
-            }
-            edgeColorViews.add(v)
-            binding.edgeColorContainer.addView(v)
-        }
-        refreshEdgeColorSelection(app.prefs.edgeHandleColor)
-    }
-
-    private fun refreshEdgeColorSelection(selectedColor: Int) {
-        val density = resources.displayMetrics.density
-        edgeColorViews.forEachIndexed { i, view ->
-            val colorInt = edgePalette[i]
-            val selected = colorInt == selectedColor
-            val isWhite = colorInt == Color.WHITE
-            view.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(colorInt)
-                setStroke(
-                    ((if (selected) 3.2f else 1.2f) * density).toInt(),
-                    when {
-                        selected -> Color.parseColor("#2563EB")
-                        isWhite -> Color.parseColor("#94A3B8")
-                        else -> Color.parseColor("#CBD5E1")
-                    }
-                )
-            }
-            view.scaleX = if (selected) 1.16f else 1.0f
-            view.scaleY = if (selected) 1.16f else 1.0f
-        }
-    }
-
-    private fun setupEdgeSizeSliders() {
+    private fun setupCornerGestureSettings() {
         val prefs = app.prefs
 
-        // Length: 36dp .. 160dp (max = 124)
-        binding.seekEdgeLength.progress = (prefs.edgeHandleHeightDp - 36).coerceIn(0, 124)
-        binding.tvEdgeLength.text = "长度：${prefs.edgeHandleHeightDp}dp"
-        binding.seekEdgeLength.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val dp = 36 + progress
-                prefs.edgeHandleHeightDp = dp
-                binding.tvEdgeLength.text = "长度：${dp}dp"
-                app.edgeGestureManager.updateLayoutFromPrefs()
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
+        binding.switchCornerSwipe.isChecked = prefs.cornerSwipeEnabled
+        binding.switchCornerSwipe.setOnCheckedChangeListener { _, checked ->
+            prefs.cornerSwipeEnabled = checked
+            refreshCornerGestureUi()
+            app.syncCornerGestureConfig()
+        }
 
-        // Width/Thickness: 4dp .. 32dp (max = 28)
-        binding.seekEdgeWidth.progress = (prefs.edgeHandleWidthDp - 4).coerceIn(0, 28)
-        binding.tvEdgeWidth.text = "粗细：${prefs.edgeHandleWidthDp}dp"
-        binding.seekEdgeWidth.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val dp = 4 + progress
-                prefs.edgeHandleWidthDp = dp
-                binding.tvEdgeWidth.text = "粗细：${dp}dp"
-                app.edgeGestureManager.updateLayoutFromPrefs()
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
+        binding.btnCornerLeft.setOnClickListener {
+            prefs.cornerSwipeMode = AppPrefs.CORNER_LEFT
+            refreshCornerGestureUi()
+            app.syncCornerGestureConfig()
+        }
+        binding.btnCornerRight.setOnClickListener {
+            prefs.cornerSwipeMode = AppPrefs.CORNER_RIGHT
+            refreshCornerGestureUi()
+            app.syncCornerGestureConfig()
+        }
+        binding.btnCornerBoth.setOnClickListener {
+            prefs.cornerSwipeMode = AppPrefs.CORNER_BOTH
+            refreshCornerGestureUi()
+            app.syncCornerGestureConfig()
+        }
 
-        // Active transparency: 0% .. 80%
-        binding.seekActiveTrans.progress = prefs.edgeActiveTransparencyPct.coerceIn(0, 80)
-        binding.tvActiveTrans.text = "显示透明度：${prefs.edgeActiveTransparencyPct}%"
-        binding.seekActiveTrans.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        // Bottom corner trigger zone size: 24dp .. 120dp
+        val minZone = ASnapperBridgeProtocol.MIN_CORNER_ZONE_DP
+        val maxZone = ASnapperBridgeProtocol.MAX_CORNER_ZONE_DP
+        binding.seekCornerZoneSize.max = maxZone - minZone
+        binding.seekCornerZoneSize.progress = (prefs.cornerZoneSizeDp - minZone).coerceIn(0, maxZone - minZone)
+        binding.seekCornerZoneSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                prefs.edgeActiveTransparencyPct = progress
-                binding.tvActiveTrans.text = "显示透明度：${progress}%"
-                app.edgeGestureManager.previewAlpha((100 - progress) / 100f)
+                if (!fromUser) return
+                val dp = minZone + progress
+                prefs.cornerZoneSizeDp = dp
+                refreshCornerGestureUi()
             }
+
             override fun onStartTrackingTouch(sb: SeekBar?) {}
+
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                app.edgeGestureManager.wakeUp()
+                app.syncCornerGestureConfig()
             }
         })
 
-        // Idle transparency: 0% .. 100% (100% = completely invisible until touched near handle)
-        binding.seekIdleTrans.progress = prefs.edgeIdleTransparencyPct.coerceIn(0, 100)
-        binding.tvIdleTrans.text = "闲置透明度：${prefs.edgeIdleTransparencyPct}%"
-        binding.seekIdleTrans.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        // Minimum inward swipe distance: 32dp .. 140dp
+        val minDist = ASnapperBridgeProtocol.MIN_CORNER_DISTANCE_DP
+        val maxDist = ASnapperBridgeProtocol.MAX_CORNER_DISTANCE_DP
+        binding.seekCornerSwipeDist.max = maxDist - minDist
+        binding.seekCornerSwipeDist.progress = (prefs.cornerSwipeDistanceDp - minDist).coerceIn(0, maxDist - minDist)
+        binding.seekCornerSwipeDist.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                prefs.edgeIdleTransparencyPct = progress
-                binding.tvIdleTrans.text = "闲置透明度：${progress}%"
-                app.edgeGestureManager.previewAlpha((100 - progress) / 100f)
+                if (!fromUser) return
+                val dp = minDist + progress
+                prefs.cornerSwipeDistanceDp = dp
+                refreshCornerGestureUi()
             }
+
             override fun onStartTrackingTouch(sb: SeekBar?) {}
+
             override fun onStopTrackingTouch(sb: SeekBar?) {
-                app.edgeGestureManager.wakeUp()
+                app.syncCornerGestureConfig()
             }
         })
 
-        // Idle delay seconds: 1s .. 60s (max = 59)
-        binding.seekIdleDelay.progress = (prefs.edgeIdleDelaySec - 1).coerceIn(0, 59)
-        binding.tvIdleDelay.text = "变透明时间：${prefs.edgeIdleDelaySec}秒"
-        binding.seekIdleDelay.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val sec = 1 + progress
-                prefs.edgeIdleDelaySec = sec
-                binding.tvIdleDelay.text = "变透明时间：${sec}秒"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {
-                app.edgeGestureManager.wakeUp()
-            }
-        })
+        refreshCornerGestureUi()
     }
 
-    private fun refreshTriggerModeButtons() {
-        val mode = app.prefs.edgeTriggerMode
-        styleToggleBtn(binding.btnTriggerTap, mode == AppPrefs.TRIGGER_TAP)
-        styleToggleBtn(binding.btnTriggerSwipe, mode == AppPrefs.TRIGGER_SWIPE)
-        styleToggleBtn(binding.btnTriggerBoth, mode == AppPrefs.TRIGGER_BOTH)
+    private fun refreshCornerGestureUi() {
+        val prefs = app.prefs
+        val enabled = prefs.cornerSwipeEnabled
+        val mode = prefs.cornerSwipeMode
+        val zoneDp = prefs.cornerZoneSizeDp
+        val distDp = prefs.cornerSwipeDistanceDp
+
+        styleToggleBtn(binding.btnCornerLeft, mode == AppPrefs.CORNER_LEFT)
+        styleToggleBtn(binding.btnCornerRight, mode == AppPrefs.CORNER_RIGHT)
+        styleToggleBtn(binding.btnCornerBoth, mode == AppPrefs.CORNER_BOTH)
+
+        binding.btnCornerLeft.isEnabled = enabled
+        binding.btnCornerRight.isEnabled = enabled
+        binding.btnCornerBoth.isEnabled = enabled
+        binding.seekCornerZoneSize.isEnabled = enabled
+        binding.seekCornerSwipeDist.isEnabled = enabled
+
+        val controlsAlpha = if (enabled) 1.0f else 0.48f
+        binding.cornerModeContainer.alpha = controlsAlpha
+        binding.cornerRangeCard.alpha = controlsAlpha
+
+        binding.tvCornerZoneSize.text = "底角触发范围：${zoneDp}dp × ${zoneDp}dp"
+        binding.tvCornerSwipeDist.text = "内滑触发距离：${distDp}dp"
+        binding.cornerSwipePreview.updatePreview(enabled, mode, zoneDp, distDp)
     }
 
     private fun refreshDelayButtons() {

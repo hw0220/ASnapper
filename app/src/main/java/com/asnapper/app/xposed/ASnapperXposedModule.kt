@@ -1,14 +1,20 @@
 package com.asnapper.app.xposed
 
+import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.Binder
 import android.os.Bundle
 import android.os.Parcel
 import android.os.SharedMemory
+import android.os.UserHandle
 import android.system.OsConstants
 import android.util.Log
 import android.view.Display
+import android.view.InputEvent
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
@@ -16,17 +22,20 @@ import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import java.lang.reflect.Method
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * ASnapper Modern Xposed Module Entry (libxposed API 102).
  *
  * Scope: `system` (system_server).
- * - Exposes a UID-verified Binder bridge on `WindowManagerService.onTransact` so the ASnapper app
- *   can capture full-screen frames (including optional FLAG_SECURE layers) and collapse the status
- *   bar shade without requiring an AccessibilityService.
- * - Supports libxposed API 102 Hot Reload (`onHotReloading` / `onHotReloaded` + atomic
- *   `HookHandle.replaceHook`) so module updates apply to `system_server` without rebooting.
+ * - Hooks `WindowManagerService.onTransact` to expose a UID-verified Binder bridge for full-screen
+ *   capture (including optional FLAG_SECURE layers), status-bar shade collapse, and live config sync.
+ * - Hooks `PointerEventDispatcher.onInputEvent` to recognize bottom-left / bottom-right inward
+ *   corner swipes immediately after device boot (zero visible overlay, wakes ASnapper on demand).
+ * - Persists corner-swipe settings via libxposed RemotePreferences and supports API 102 Hot Reload.
  */
+@SuppressLint("PrivateApi", "DiscouragedPrivateApi")
 class ASnapperXposedModule : XposedModule() {
 
     @Volatile
@@ -35,12 +44,29 @@ class ASnapperXposedModule : XposedModule() {
     @Volatile
     private var systemClassLoader: ClassLoader? = null
 
+    @Volatile
+    private var cachedSystemContext: Context? = null
+
+    private val cornerSwipeDetector = CornerSwipeDetector()
+
+    @Volatile
+    private var remotePrefs: SharedPreferences? = null
+
+    private val remotePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, _ ->
+        applyRemotePrefs(sp)
+    }
+
+    @Volatile
+    private var triggerExecutor: ExecutorService? = null
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         if (!param.isSystemServer) {
             // Only operate inside system_server; detach immediately from any other process (API 102).
             detach()
             return
         }
+        ensureTriggerExecutor()
+        initRemotePreferences()
         log(
             Log.INFO,
             TAG,
@@ -51,12 +77,29 @@ class ASnapperXposedModule : XposedModule() {
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
         systemClassLoader = param.classLoader
         installWmsTransactHook(param.classLoader)
+        installPointerEventHook(param.classLoader)
     }
 
     override fun onHotReloading(param: HotReloadingParam): Boolean {
-        // Transfer only classloader-neutral primitive state to the next module generation.
+        // Unregister external listener & stop module-owned threads before retiring this generation.
+        try {
+            remotePrefs?.unregisterOnSharedPreferenceChangeListener(remotePrefsListener)
+        } catch (_: Throwable) {
+        }
+        remotePrefs = null
+
+        try {
+            triggerExecutor?.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        triggerExecutor = null
+
         val state = Bundle().apply {
             putInt(STATE_GENERATION, moduleGeneration)
+            putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, cornerSwipeDetector.enabled)
+            putInt(ASnapperBridgeProtocol.KEY_CORNER_MODE, cornerSwipeDetector.cornerMode)
+            putInt(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP, cornerSwipeDetector.zoneSizeDp)
+            putInt(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP, cornerSwipeDetector.swipeDistanceDp)
         }
         param.setSavedInstanceState(state)
         log(Log.INFO, TAG, "ASnapper hot-reloading from generation $moduleGeneration")
@@ -70,37 +113,115 @@ class ASnapperXposedModule : XposedModule() {
             return
         }
 
-        val prevState = param.savedInstanceState as? Bundle
-        val prevGen = prevState?.getInt(STATE_GENERATION, 1) ?: 1
-        moduleGeneration = prevGen + 1
+        ensureTriggerExecutor()
 
-        var replaced = false
+        val prevState = param.savedInstanceState as? Bundle
+        moduleGeneration = (prevState?.getInt(STATE_GENERATION, 1) ?: 1) + 1
+        if (prevState != null) {
+            cornerSwipeDetector.updateConfig(
+                enabled = prevState.getBoolean(
+                    ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
+                ),
+                cornerMode = prevState.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_MODE,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
+                ),
+                zoneSizeDp = prevState.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
+                ),
+                swipeDistanceDp = prevState.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
+                )
+            )
+        }
+        initRemotePreferences()
+
+        var replacedWms = false
+        var replacedPointer = false
         for (oldHandle in param.oldHookHandles) {
-            if (oldHandle.id == HOOK_ID_WMS_TRANSACT) {
-                try {
-                    val targetClass = oldHandle.executable.declaringClass
-                    systemClassLoader = targetClass.classLoader
-                    oldHandle.replaceHook(createWmsTransactHooker())
-                    replaced = true
-                    log(
-                        Log.INFO,
-                        TAG,
-                        "ASnapper hot-reloaded to generation $moduleGeneration (atomic replaceHook)"
-                    )
-                } catch (t: Throwable) {
-                    log(Log.ERROR, TAG, "Failed to replace WMS hook during hot reload", t)
-                    oldHandle.unhook()
+            when (oldHandle.id) {
+                HOOK_ID_WMS_TRANSACT -> {
+                    try {
+                        systemClassLoader = oldHandle.executable.declaringClass.classLoader
+                        oldHandle.replaceHook(createWmsTransactHooker())
+                        replacedWms = true
+                    } catch (t: Throwable) {
+                        log(Log.ERROR, TAG, "Failed to replace WMS hook during hot reload", t)
+                        oldHandle.unhook()
+                    }
                 }
-            } else {
-                oldHandle.unhook()
+                HOOK_ID_POINTER_EVENT -> {
+                    try {
+                        if (systemClassLoader == null) {
+                            systemClassLoader = oldHandle.executable.declaringClass.classLoader
+                        }
+                        oldHandle.replaceHook(createPointerEventHooker())
+                        replacedPointer = true
+                    } catch (t: Throwable) {
+                        log(Log.ERROR, TAG, "Failed to replace PointerEvent hook during hot reload", t)
+                        oldHandle.unhook()
+                    }
+                }
+                else -> oldHandle.unhook()
             }
         }
 
-        if (!replaced) {
-            val cl = systemClassLoader ?: Thread.currentThread().contextClassLoader
-            if (cl != null) {
-                installWmsTransactHook(cl)
+        val cl = systemClassLoader ?: Thread.currentThread().contextClassLoader
+        if (cl != null) {
+            if (!replacedWms) installWmsTransactHook(cl)
+            if (!replacedPointer) installPointerEventHook(cl)
+        }
+        log(
+            Log.INFO,
+            TAG,
+            "ASnapper hot-reloaded to generation $moduleGeneration (wms=$replacedWms, pointer=$replacedPointer)"
+        )
+    }
+
+    private fun ensureTriggerExecutor() {
+        if (triggerExecutor == null || triggerExecutor?.isShutdown == true) {
+            triggerExecutor = Executors.newSingleThreadExecutor { r ->
+                Thread(r, "ASnapper-CornerTrigger").apply { isDaemon = true }
             }
+        }
+    }
+
+    private fun initRemotePreferences() {
+        if ((frameworkProperties and XposedInterface.PROP_CAP_REMOTE) == 0L) return
+        try {
+            val sp = getRemotePreferences(ASnapperBridgeProtocol.REMOTE_PREFS_GROUP)
+            remotePrefs = sp
+            applyRemotePrefs(sp)
+            sp.registerOnSharedPreferenceChangeListener(remotePrefsListener)
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "RemotePreferences unavailable, will rely on Binder config sync", t)
+        }
+    }
+
+    private fun applyRemotePrefs(sp: SharedPreferences) {
+        try {
+            cornerSwipeDetector.updateConfig(
+                enabled = sp.getBoolean(
+                    ASnapperBridgeProtocol.KEY_CORNER_ENABLED,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_ENABLED
+                ),
+                cornerMode = sp.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_MODE,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_MODE
+                ),
+                zoneSizeDp = sp.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_ZONE_DP
+                ),
+                swipeDistanceDp = sp.getInt(
+                    ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP,
+                    ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
+                )
+            )
+        } catch (_: Throwable) {
         }
     }
 
@@ -128,6 +249,102 @@ class ASnapperXposedModule : XposedModule() {
         }
     }
 
+    private fun installPointerEventHook(classLoader: ClassLoader) {
+        try {
+            val dispatcherClass = Class.forName(POINTER_DISPATCHER_CLASS_NAME, false, classLoader)
+            val onInputEvent = dispatcherClass.getDeclaredMethod("onInputEvent", InputEvent::class.java)
+            hook(onInputEvent)
+                .setId(HOOK_ID_POINTER_EVENT)
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept(createPointerEventHooker())
+            log(
+                Log.INFO,
+                TAG,
+                "Installed corner-swipe pointer hook on $POINTER_DISPATCHER_CLASS_NAME#onInputEvent (gen=$moduleGeneration)"
+            )
+        } catch (t: Throwable) {
+            log(Log.ERROR, TAG, "Failed to install PointerEventDispatcher hook", t)
+        }
+    }
+
+    private fun createPointerEventHooker(): XposedInterface.Hooker = XposedInterface.Hooker { chain ->
+        val inputEvent = chain.getArg(0) as? InputEvent
+        if (inputEvent != null) {
+            try {
+                cornerSwipeDetector.onInputEvent(
+                    event = inputEvent,
+                    contextProvider = { resolveSystemContext() },
+                    onTrigger = { dispatchCornerSwipeCaptureAsync() }
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        chain.proceed()
+    }
+
+    private fun dispatchCornerSwipeCaptureAsync() {
+        val exec = triggerExecutor ?: return
+        try {
+            exec.execute {
+                val ctx = resolveSystemContext()
+                if (ctx == null) {
+                    log(Log.WARN, TAG, "Corner swipe triggered but system Context is unavailable")
+                    return@execute
+                }
+                val identity = Binder.clearCallingIdentity()
+                try {
+                    val intent = Intent(ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE).apply {
+                        component = ComponentName(
+                            ASnapperBridgeProtocol.MODULE_PACKAGE,
+                            ASnapperBridgeProtocol.FOREGROUND_SERVICE_CLASS
+                        )
+                    }
+                    startForegroundServiceForCurrentUser(ctx, intent)
+                } catch (t: Throwable) {
+                    log(Log.ERROR, TAG, "Failed to wake ASnapperForegroundService on corner swipe", t)
+                } finally {
+                    Binder.restoreCallingIdentity(identity)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startForegroundServiceForCurrentUser(ctx: Context, intent: Intent) {
+        try {
+            val amClass = Class.forName("android.app.ActivityManager")
+            val currentUserId = amClass.getMethod("getCurrentUser").invoke(null) as? Int ?: 0
+            val userHandle = UserHandle::class.java
+                .getMethod("of", Int::class.javaPrimitiveType)
+                .invoke(null, currentUserId) as UserHandle
+            val startFgsAsUser = Context::class.java.getMethod(
+                "startForegroundServiceAsUser",
+                Intent::class.java,
+                UserHandle::class.java
+            )
+            startFgsAsUser.invoke(ctx, intent, userHandle)
+            return
+        } catch (_: Throwable) {
+        }
+        ctx.startForegroundService(intent)
+    }
+
+    private fun resolveSystemContext(): Context? {
+        cachedSystemContext?.let { return it }
+        val ctx = try {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val at = atClass.getMethod("currentActivityThread").invoke(null)
+            atClass.getMethod("getSystemContext").invoke(at) as? Context
+        } catch (_: Throwable) {
+            null
+        }
+        if (ctx != null) {
+            cachedSystemContext = ctx
+        }
+        return ctx
+    }
+
     private fun createWmsTransactHooker(): XposedInterface.Hooker = XposedInterface.Hooker { chain ->
         val code = chain.getArg(0) as? Int
         if (code != ASnapperBridgeProtocol.TRANSACTION_CODE) {
@@ -152,7 +369,7 @@ class ASnapperXposedModule : XposedModule() {
         }
 
         val callingUid = Binder.getCallingUid()
-        val context = extractWmsContext(wms)
+        val context = extractWmsContext(wms)?.also { cachedSystemContext = it } ?: resolveSystemContext()
         if (!isAuthorizedCaller(context, callingUid)) {
             log(Log.WARN, TAG, "Rejected unauthorized ASnapper bridge call from uid=$callingUid")
             reply.writeNoException()
@@ -172,6 +389,15 @@ class ASnapperXposedModule : XposedModule() {
                     handleCapture(wms, context, displayId, captureSecure, reply)
                 }
                 ASnapperBridgeProtocol.CMD_COLLAPSE_SHADE -> handleCollapseShade(wms, reply)
+                ASnapperBridgeProtocol.CMD_UPDATE_GESTURE_CONFIG -> {
+                    val enabled = data.readInt() != 0
+                    val mode = data.readInt()
+                    val zoneDp = data.readInt()
+                    val distDp = data.readInt()
+                    cornerSwipeDetector.updateConfig(enabled, mode, zoneDp, distDp)
+                    reply.writeNoException()
+                    reply.writeInt(ASnapperBridgeProtocol.STATUS_OK)
+                }
                 else -> {
                     reply.writeNoException()
                     reply.writeInt(ASnapperBridgeProtocol.STATUS_ERROR)
@@ -331,7 +557,9 @@ class ASnapperXposedModule : XposedModule() {
     companion object {
         private const val TAG = "ASnapperXposed"
         private const val WMS_CLASS_NAME = "com.android.server.wm.WindowManagerService"
+        private const val POINTER_DISPATCHER_CLASS_NAME = "com.android.server.wm.PointerEventDispatcher"
         private const val HOOK_ID_WMS_TRANSACT = "asnapper_wms_transact"
+        private const val HOOK_ID_POINTER_EVENT = "asnapper_pointer_event"
         private const val STATE_GENERATION = "generation"
     }
 }

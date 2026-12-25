@@ -11,12 +11,17 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.asnapper.app.ASnapperApp
 import com.asnapper.app.R
 import com.asnapper.app.ui.MainActivity
+import com.asnapper.app.xposed.ASnapperBridgeProtocol
 import kotlin.math.sqrt
 
 class ASnapperForegroundService : Service(), SensorEventListener {
@@ -32,8 +37,13 @@ class ASnapperForegroundService : Service(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification())
         val app = ASnapperApp.from(this)
         when (intent?.action) {
+            ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE -> {
+                vibrateLight()
+                app.triggerScreenshot(extraDelayMs = 0L)
+            }
             ACTION_CAPTURE -> {
                 app.dismissNotificationShade()
                 app.triggerScreenshot(extraDelayMs = 380L)
@@ -126,7 +136,7 @@ class ASnapperForegroundService : Service(), SensorEventListener {
         )
 
         val statusText = buildString {
-            if (pinCount > 0) append("当前贴图：$pinCount 张") else append("边缘手势待命中")
+            if (pinCount > 0) append("当前贴图：$pinCount 张") else append("底角内滑截屏待命中")
             if (lockedCount > 0) append("（$lockedCount 张已锁定穿透）")
         }
 
@@ -168,6 +178,20 @@ class ASnapperForegroundService : Service(), SensorEventListener {
         }
 
         return builder.build()
+    }
+
+    private fun vibrateLight() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                v.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        } catch (_: Exception) {
+        }
     }
 
     companion object {

@@ -13,11 +13,11 @@ import android.widget.Toast
 import com.asnapper.app.capture.CropOverlayManager
 import com.asnapper.app.data.AppPrefs
 import com.asnapper.app.data.HistoryRepository
-import com.asnapper.app.gesture.EdgeGestureManager
 import com.asnapper.app.pin.FloatingPinManager
 import com.asnapper.app.service.ASnapperForegroundService
 import com.asnapper.app.xposed.LSPosedBridgeClient
 import com.asnapper.app.xposed.LSPosedServiceManager
+import io.github.libxposed.service.XposedService
 
 class ASnapperApp : Application() {
 
@@ -26,8 +26,6 @@ class ASnapperApp : Application() {
     lateinit var historyRepo: HistoryRepository
         private set
     lateinit var pinManager: FloatingPinManager
-        private set
-    lateinit var edgeGestureManager: EdgeGestureManager
         private set
     lateinit var cropOverlayManager: CropOverlayManager
         private set
@@ -45,15 +43,25 @@ class ASnapperApp : Application() {
         }
     }
 
+    private val serviceSyncListener = object : LSPosedServiceManager.ServiceStateListener {
+        override fun onServiceStateChanged(service: XposedService?) {
+            if (service != null) {
+                syncCornerGestureConfig()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
-        LSPosedServiceManager.init()
         prefs = AppPrefs(this)
         historyRepo = HistoryRepository(this)
         pinManager = FloatingPinManager(this)
-        edgeGestureManager = EdgeGestureManager(this)
         cropOverlayManager = CropOverlayManager(this)
+
+        LSPosedServiceManager.init()
+        LSPosedServiceManager.addListener(serviceSyncListener, notifyImmediately = true)
+        syncCornerGestureConfig()
 
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         dm.registerDisplayListener(displayListener, mainHandler)
@@ -65,9 +73,8 @@ class ASnapperApp : Application() {
     }
 
     private fun notifyDisplayMetricsChanged() {
-        // Reposition immediately + once more after 180ms once WindowManager settles landscape/portrait bounds
+        // Reposition pins immediately + once more after 180ms once WindowManager settles bounds
         val apply = {
-            edgeGestureManager.onDisplayMetricsChanged()
             pinManager.onDisplayMetricsChanged()
         }
         apply()
@@ -84,21 +91,27 @@ class ASnapperApp : Application() {
         LSPosedBridgeClient.dismissNotificationShadeAsync()
     }
 
+    /**
+     * Persists corner-swipe gesture settings to LSPosed RemotePreferences (for immediate post-boot
+     * activation inside system_server) and pushes them directly over the live Binder bridge.
+     */
+    fun syncCornerGestureConfig() {
+        val enabled = prefs.cornerSwipeEnabled
+        val mode = prefs.cornerSwipeMode
+        val zoneDp = prefs.cornerZoneSizeDp
+        val distDp = prefs.cornerSwipeDistanceDp
+
+        LSPosedServiceManager.syncCornerGesturePrefs(enabled, mode, zoneDp, distDp)
+        LSPosedBridgeClient.syncGestureConfig(enabled, mode, zoneDp, distDp)
+    }
+
     fun syncOverlayServices() {
-        if (!hasOverlayPermission()) {
-            edgeGestureManager.hide()
-            return
-        }
-        val needFg = prefs.edgeHandleEnabled || prefs.shakeToCapture || pinManager.pinCount() > 0
+        if (!hasOverlayPermission()) return
+        val needFg = prefs.shakeToCapture || pinManager.pinCount() > 0
         if (needFg) {
             ASnapperForegroundService.start(this)
+            ASnapperForegroundService.updateNotification(this)
         }
-        if (prefs.edgeHandleEnabled) {
-            edgeGestureManager.show()
-        } else {
-            edgeGestureManager.hide()
-        }
-        ASnapperForegroundService.updateNotification(this)
     }
 
     fun triggerScreenshot(extraDelayMs: Long = 0L) {
@@ -124,31 +137,26 @@ class ASnapperApp : Application() {
         }
 
         mainHandler.postDelayed({
-            // Hide edge handle (and optionally existing pins) right before taking screenshot
-            val hadEdge = edgeGestureManager.isShowing()
-            if (hadEdge) edgeGestureManager.setTemporaryHidden(true)
-            val hidePins = prefs.hidePinsDuringCapture
+            val hidePins = prefs.hidePinsDuringCapture && pinManager.pinCount() > 0
             if (hidePins) pinManager.setAllTemporaryHidden(true)
 
-            // Wait 120ms for window compositor to hide our overlays cleanly
+            val settleDelayMs = if (hidePins) 120L else 0L
             mainHandler.postDelayed({
                 LSPosedBridgeClient.captureFullScreen(
                     displayId = Display.DEFAULT_DISPLAY,
                     captureSecureLayers = prefs.captureSecureLayers,
                     onSuccess = { bitmap ->
-                        if (hadEdge) edgeGestureManager.setTemporaryHidden(false)
                         if (hidePins) pinManager.setAllTemporaryHidden(false)
                         isCapturing = false
                         handleCapturedBitmap(bitmap)
                     },
                     onError = { msg ->
-                        if (hadEdge) edgeGestureManager.setTemporaryHidden(false)
                         if (hidePins) pinManager.setAllTemporaryHidden(false)
                         isCapturing = false
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     }
                 )
-            }, 120L)
+            }, settleDelayMs)
         }, totalDelay)
     }
 

@@ -126,6 +126,37 @@ object LSPosedBridgeClient {
     }
 
     /**
+     * Pushes the latest bottom-corner inward swipe settings directly to `system_server`
+     * so changes take effect immediately without waiting for RemotePreferences propagation.
+     */
+    fun syncGestureConfig(
+        enabled: Boolean,
+        cornerMode: Int,
+        zoneSizeDp: Int,
+        swipeDistanceDp: Int
+    ) {
+        ioExecutor.execute {
+            val binder = getWindowServiceBinder() ?: return@execute
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ASnapperBridgeProtocol.BRIDGE_DESCRIPTOR)
+                data.writeInt(ASnapperBridgeProtocol.CMD_UPDATE_GESTURE_CONFIG)
+                data.writeInt(if (enabled) 1 else 0)
+                data.writeInt(cornerMode)
+                data.writeInt(zoneSizeDp)
+                data.writeInt(swipeDistanceDp)
+                binder.transact(ASnapperBridgeProtocol.TRANSACTION_CODE, data, reply, 0)
+                reply.readException()
+            } catch (_: Throwable) {
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+    }
+
+    /**
      * Captures the full display asynchronously via the LSPosed `system_server` bridge and delivers
      * a software ARGB_8888 [Bitmap] on the main thread.
      */

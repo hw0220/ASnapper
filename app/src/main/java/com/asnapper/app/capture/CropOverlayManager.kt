@@ -30,7 +30,6 @@ class CropOverlayManager(private val context: Context) {
         dismiss()
         val app = ASnapperApp.from(context)
         app.pinManager.acquireHideToken(HIDE_TOKEN)
-        app.edgeGestureManager.setTemporaryHidden(true)
         val density = context.resources.displayMetrics.density
 
         val root = object : FrameLayout(context) {
@@ -233,7 +232,6 @@ class CropOverlayManager(private val context: Context) {
         overlayView = null
         val app = ASnapperApp.from(context)
         app.pinManager.releaseHideToken(HIDE_TOKEN)
-        app.edgeGestureManager.setTemporaryHidden(false)
     }
 
     companion object {

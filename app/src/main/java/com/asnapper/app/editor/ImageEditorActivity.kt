@@ -68,7 +68,6 @@ class ImageEditorActivity : AppCompatActivity() {
 
         val app = ASnapperApp.from(this)
         app.pinManager.acquireHideToken(HIDE_TOKEN)
-        app.edgeGestureManager.setTemporaryHidden(true)
 
         val bitmap = app.historyRepo.loadBitmap(filePath)
         if (bitmap == null) {
@@ -267,7 +266,6 @@ class ImageEditorActivity : AppCompatActivity() {
     override fun onDestroy() {
         val app = ASnapperApp.from(this)
         app.pinManager.releaseHideToken(HIDE_TOKEN)
-        app.edgeGestureManager.setTemporaryHidden(false)
         super.onDestroy()
     }
 

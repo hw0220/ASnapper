@@ -124,5 +124,27 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
         }
     }
 
+    fun syncCornerGesturePrefs(
+        enabled: Boolean,
+        cornerMode: Int,
+        zoneSizeDp: Int,
+        swipeDistanceDp: Int
+    ): Boolean {
+        val svc = service ?: return false
+        if ((svc.frameworkProperties and XposedService.PROP_CAP_REMOTE) == 0L) return false
+        return try {
+            svc.getRemotePreferences(ASnapperBridgeProtocol.REMOTE_PREFS_GROUP)
+                .edit()
+                .putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, enabled)
+                .putInt(ASnapperBridgeProtocol.KEY_CORNER_MODE, cornerMode)
+                .putInt(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP, zoneSizeDp)
+                .putInt(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP, swipeDistanceDp)
+                .apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     const val SYSTEM_SCOPE = "system"
 }

@@ -150,7 +150,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="用于在屏幕最上方常驻贴图和边缘手势条"
+                                android:text="用于在屏幕最上方常驻贴图和框选截屏"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -274,7 +274,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="保持边缘手势条与悬浮贴图在后台稳定运行"
+                                android:text="保持悬浮贴图和后台服务稳定运行"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -345,7 +345,7 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Gesture Trigger & Position Card -->
+                <!-- Bottom-Corner Inward Swipe Toggle & Corner Selection Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -358,32 +358,40 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="6dp"
-                        android:text="悬浮手势条与触发"
+                        android:text="底角内滑截屏"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchEdgeHandle"
+                        android:id="@+id/switchCornerSwipe"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="启用悬浮手势条（横竖屏自动保持相对位置）"
+                        android:text="启用底角向屏幕内划动截屏"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
 
-                    <!-- Trigger mode selector: Tap / Swipe / Both -->
-                    <LinearLayout
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:layout_marginBottom="6dp"
+                        android:layout_marginTop="2dp"
+                        android:text="无需悬浮手势条，由 LSPosed 系统框架被动识别屏幕左下角 / 右下角向内斜滑，重启手机后无需打开本应用即可自动生效。"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <!-- Active corner selector: Left / Right / Both -->
+                    <LinearLayout
+                        android:id="@+id/cornerModeContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
                         android:orientation="vertical">
 
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="6dp"
-                            android:text="触发方式（长按拖动位置在所有模式下均可用）"
+                            android:text="生效底角"
                             android:textColor="@color/text_secondary"
                             android:textSize="12.5sp" />
 
@@ -393,96 +401,43 @@
                             android:orientation="horizontal">
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnTriggerTap"
+                                android:id="@+id/btnCornerLeft"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
                                 android:layout_weight="1"
                                 android:paddingHorizontal="4dp"
-                                android:text="点击"
+                                android:text="仅左下角"
                                 android:textSize="12.5sp" />
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnTriggerSwipe"
+                                android:id="@+id/btnCornerRight"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
                                 android:paddingHorizontal="4dp"
-                                android:text="滑动"
+                                android:text="仅右下角"
                                 android:textSize="12.5sp" />
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnTriggerBoth"
+                                android:id="@+id/btnCornerBoth"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1.35"
                                 android:paddingHorizontal="4dp"
-                                android:text="点击和滑动"
-                                android:textSize="12.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Quick snap position buttons -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="快速归位（长按手势条可拖到屏幕任意位置）"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnSideLeft"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:paddingHorizontal="6dp"
-                                android:text="贴左"
-                                android:textSize="12.5sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnSideCenter"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:paddingHorizontal="6dp"
-                                android:text="居中"
-                                android:textSize="12.5sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnSideRight"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:paddingHorizontal="6dp"
-                                android:text="贴右"
+                                android:text="左下角和右下角"
                                 android:textSize="12.5sp" />
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Gesture Appearance & Transparency Card -->
+                <!-- Corner Swipe Range & Sensitivity Card -->
                 <LinearLayout
+                    android:id="@+id/cornerRangeCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card_surface"
@@ -492,168 +447,68 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="外观与闲置隐藏"
+                        android:text="滑动范围与灵敏度"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
-                    <!-- Custom Handle Color -->
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                    <!-- Live bottom-screen corner zone preview -->
+                    <com.asnapper.app.ui.CornerSwipePreviewView
+                        android:id="@+id/cornerSwipePreview"
+                        android:layout_width="match_parent"
+                        android:layout_height="128dp"
                         android:layout_marginTop="10dp"
-                        android:text="手势条颜色"
+                        android:layout_marginBottom="8dp" />
+
+                    <!-- Bottom Corner Trigger Zone Size: 24dp .. 120dp -->
+                    <TextView
+                        android:id="@+id/tvCornerZoneSize"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="底角触发范围：56dp × 56dp"
                         android:textColor="@color/text_primary"
                         android:textSize="13.5sp" />
 
-                    <HorizontalScrollView
+                    <SeekBar
+                        android:id="@+id/seekCornerZoneSize"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:scrollbars="none">
+                        android:layout_marginTop="2dp"
+                        android:max="96"
+                        android:progress="32" />
 
-                        <LinearLayout
-                            android:id="@+id/edgeColorContainer"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingVertical="4dp" />
-                    </HorizontalScrollView>
-
-                    <!-- Custom Handle Length -->
-                    <LinearLayout
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:text="手指落点位于屏幕左下角或右下角该方形区域内时才开始识别"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
 
-                        <TextView
-                            android:id="@+id/tvEdgeLength"
-                            android:layout_width="112dp"
-                            android:layout_height="wrap_content"
-                            android:text="长度：76dp"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <SeekBar
-                            android:id="@+id/seekEdgeLength"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:max="124"
-                            android:progress="40" />
-                    </LinearLayout>
-
-                    <!-- Custom Handle Thickness -->
-                    <LinearLayout
+                    <!-- Minimum Inward Swipe Distance: 32dp .. 140dp -->
+                    <TextView
+                        android:id="@+id/tvCornerSwipeDist"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvEdgeWidth"
-                            android:layout_width="112dp"
-                            android:layout_height="wrap_content"
-                            android:text="粗细：8dp"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <SeekBar
-                            android:id="@+id/seekEdgeWidth"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:max="28"
-                            android:progress="4" />
-                    </LinearLayout>
-
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchIdleFade"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="闲置自动变透明（仅在手势条附近触碰/滑动时显出）"
+                        android:layout_marginTop="12dp"
+                        android:text="内滑触发距离：64dp"
                         android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
-                    <!-- Active Transparency -->
-                    <LinearLayout
+                    <SeekBar
+                        android:id="@+id/seekCornerSwipeDist"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:layout_marginTop="2dp"
+                        android:max="108"
+                        android:progress="32" />
 
-                        <TextView
-                            android:id="@+id/tvActiveTrans"
-                            android:layout_width="112dp"
-                            android:layout_height="wrap_content"
-                            android:text="显示透明度：12%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <SeekBar
-                            android:id="@+id/seekActiveTrans"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:max="80"
-                            android:progress="12" />
-                    </LinearLayout>
-
-                    <!-- Idle Transparency -->
-                    <LinearLayout
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvIdleTrans"
-                            android:layout_width="112dp"
-                            android:layout_height="wrap_content"
-                            android:text="闲置透明度：80%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <SeekBar
-                            android:id="@+id/seekIdleTrans"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:max="100"
-                            android:progress="80" />
-                    </LinearLayout>
-
-                    <!-- Fade Delay Seconds -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvIdleDelay"
-                            android:layout_width="112dp"
-                            android:layout_height="wrap_content"
-                            android:text="变透明时间：10秒"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <SeekBar
-                            android:id="@+id/seekIdleDelay"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:max="59"
-                            android:progress="9" />
-                    </LinearLayout>
+                        android:text="从底角向屏幕中心斜向划动达到该距离即触发截屏（自动避开边缘返回与底部上滑回桌面）"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -794,7 +649,7 @@
                         android:id="@+id/switchAutoBoot"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="手机重启后自动恢复悬浮手势条（开机自启）"
+                        android:text="手机重启后自动恢复后台服务（用于摇一摇截屏）"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                 </LinearLayout>
@@ -855,7 +710,7 @@
                         android:layout_height="wrap_content"
                         android:gravity="center"
                         android:paddingVertical="36dp"
-                        android:text="暂无临时截图记录，试着用边缘蓝条滑一下吧"
+                        android:text="暂无临时截图记录，试着从屏幕左下角或右下角往内滑一下吧"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp" />
 
