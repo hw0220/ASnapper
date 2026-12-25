@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
@@ -16,7 +17,8 @@ import kotlin.math.min
 class CropSelectionView(
     context: Context,
     private val screenshot: Bitmap,
-    private val onSelectionChanged: (RectF) -> Unit
+    private val onSelectionChanged: (RectF) -> Unit,
+    private val onDoubleTapInsideCancel: () -> Unit
 ) : View(context) {
 
     private val density = context.resources.displayMetrics.density
@@ -25,6 +27,24 @@ class CropSelectionView(
 
     val selectionRect = RectF()
     private var initialized = false
+    private var doubleTapCanceled = false
+
+    private val doubleTapDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val x = e.x.coerceIn(0f, width.toFloat())
+                val y = e.y.coerceIn(0f, height.toFloat())
+                if (selectionRect.contains(x, y)) {
+                    doubleTapCanceled = true
+                    dragMode = DragMode.NONE
+                    onDoubleTapInsideCancel()
+                    return true
+                }
+                return false
+            }
+        }
+    )
 
     private enum class DragMode {
         NONE, NEW_BOX, MOVE, LEFT, TOP, RIGHT, BOTTOM, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT
@@ -165,6 +185,13 @@ class CropSelectionView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            doubleTapCanceled = false
+        }
+        if (doubleTapDetector.onTouchEvent(event) || doubleTapCanceled) {
+            return true
+        }
+
         val x = event.x.coerceIn(0f, width.toFloat())
         val y = event.y.coerceIn(0f, height.toFloat())
 

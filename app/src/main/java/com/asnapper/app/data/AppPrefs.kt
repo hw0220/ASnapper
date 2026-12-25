@@ -83,10 +83,24 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_CAPTURE_SECURE_LAYERS, true)
         set(value) = sp.edit().putBoolean(KEY_CAPTURE_SECURE_LAYERS, value).apply()
 
+    /** Maximum number of temporary screenshot history records kept on disk (10 .. 200). Default 30. */
+    var historyMaxCount: Int
+        get() = sp.getInt(KEY_HISTORY_MAX_COUNT, DEFAULT_HISTORY_MAX)
+            .coerceIn(MIN_HISTORY_MAX, MAX_HISTORY_MAX)
+        set(value) = sp.edit().putInt(
+            KEY_HISTORY_MAX_COUNT,
+            value.coerceIn(MIN_HISTORY_MAX, MAX_HISTORY_MAX)
+        ).apply()
+
     companion object {
         const val CORNER_BOTH = ASnapperBridgeProtocol.CORNER_BOTH
         const val CORNER_LEFT = ASnapperBridgeProtocol.CORNER_LEFT
         const val CORNER_RIGHT = ASnapperBridgeProtocol.CORNER_RIGHT
+
+        const val MIN_HISTORY_MAX = 10
+        const val MAX_HISTORY_MAX = 200
+        const val DEFAULT_HISTORY_MAX = 30
+        const val HISTORY_STEP = 5
 
         private const val KEY_AUTO_START_BOOT = "auto_start_boot"
         private const val KEY_AREA_CROP = "area_crop"
@@ -95,5 +109,6 @@ class AppPrefs(context: Context) {
         private const val KEY_SHAKE_CAPTURE = "shake_capture"
         private const val KEY_HIDE_PINS_CAPTURE = "hide_pins_capture"
         private const val KEY_CAPTURE_SECURE_LAYERS = "capture_secure_layers"
+        private const val KEY_HISTORY_MAX_COUNT = "history_max_count"
     }
 }

@@ -66,6 +66,9 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
     }
 
     private var selectedTabId: Int = R.id.nav_home
+    private var historySelectionMode: Boolean = false
+    private val selectedHistoryPaths = LinkedHashSet<String>()
+    private var currentHistoryItems: List<HistoryItem> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,18 +132,25 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
 
     private fun switchTab(tabId: Int) {
         selectedTabId = tabId
+        if (tabId != R.id.nav_history && historySelectionMode) {
+            exitHistorySelectionMode()
+        }
         binding.pageHome.visibility = if (tabId == R.id.nav_home) View.VISIBLE else View.GONE
         binding.pageGesture.visibility = if (tabId == R.id.nav_gesture) View.VISIBLE else View.GONE
         binding.pageCapture.visibility = if (tabId == R.id.nav_capture) View.VISIBLE else View.GONE
         binding.pageHistory.visibility = if (tabId == R.id.nav_history) View.VISIBLE else View.GONE
 
-        binding.tvHeaderSubtitle.text = when (tabId) {
+        updateHeaderSubtitle()
+        binding.mainScroll.scrollTo(0, 0)
+    }
+
+    private fun updateHeaderSubtitle() {
+        binding.tvHeaderSubtitle.text = when (selectedTabId) {
             R.id.nav_gesture -> "手势 · 底角内滑截屏与滑动范围"
             R.id.nav_capture -> "截屏 · 截屏策略、延时与触发"
-            R.id.nav_history -> "记录 · 临时截图历史（最近 30 张）"
+            R.id.nav_history -> "记录 · 临时截图历史（上限 ${app.prefs.historyMaxCount} 张）"
             else -> "概览 · 权限状态与快捷截屏"
         }
-        binding.mainScroll.scrollTo(0, 0)
     }
 
     override fun onStart() {
@@ -597,15 +607,99 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
     }
 
     private fun setupHistoryList() {
-        historyAdapter = HistoryAdapter { item -> showHistoryItemDialog(item) }
+        historyAdapter = HistoryAdapter(
+            onItemClick = { item ->
+                if (historySelectionMode) {
+                    toggleHistoryItemSelection(item)
+                } else {
+                    showHistoryItemDialog(item)
+                }
+            },
+            onItemLongClick = { item ->
+                if (!historySelectionMode) {
+                    historySelectionMode = true
+                    selectedHistoryPaths.clear()
+                }
+                toggleHistoryItemSelection(item)
+            }
+        )
         binding.rvHistory.layoutManager = GridLayoutManager(this, 3)
         binding.rvHistory.adapter = historyAdapter
 
-        binding.btnClearHistory.setOnClickListener {
+        // Configurable history limit: 10 .. 200 (step 5, default 30)
+        val minCount = AppPrefs.MIN_HISTORY_MAX
+        val maxCount = AppPrefs.MAX_HISTORY_MAX
+        val step = AppPrefs.HISTORY_STEP
+        val maxSteps = (maxCount - minCount) / step
+        binding.seekHistoryLimit.max = maxSteps
+        val initialLimit = app.prefs.historyMaxCount
+        binding.seekHistoryLimit.progress = ((initialLimit - minCount) / step).coerceIn(0, maxSteps)
+        updateHistoryLimitLabels(initialLimit)
+
+        binding.seekHistoryLimit.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val count = (minCount + progress * step).coerceIn(minCount, maxCount)
+                app.prefs.historyMaxCount = count
+                updateHistoryLimitLabels(count)
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                app.historyRepo.pruneToLimit()
+                refreshHistory()
+            }
+        })
+
+        binding.btnSelectHistory.setOnClickListener {
+            if (currentHistoryItems.isEmpty()) return@setOnClickListener
+            if (historySelectionMode) {
+                exitHistorySelectionMode()
+            } else {
+                historySelectionMode = true
+                selectedHistoryPaths.clear()
+                refreshHistorySelectionUi()
+            }
+        }
+
+        binding.btnSelectAllHistory.setOnClickListener {
+            if (!historySelectionMode || currentHistoryItems.isEmpty()) return@setOnClickListener
+            if (selectedHistoryPaths.size >= currentHistoryItems.size) {
+                selectedHistoryPaths.clear()
+            } else {
+                selectedHistoryPaths.clear()
+                currentHistoryItems.forEach { selectedHistoryPaths.add(it.file.absolutePath) }
+            }
+            refreshHistorySelectionUi()
+        }
+
+        binding.btnDeleteSelectedHistory.setOnClickListener {
+            if (selectedHistoryPaths.isEmpty()) return@setOnClickListener
+            val toDelete = currentHistoryItems
+                .filter { selectedHistoryPaths.contains(it.file.absolutePath) }
+                .map { it.file }
+            if (toDelete.isEmpty()) return@setOnClickListener
+
             AlertDialog.Builder(this)
-                .setTitle("清空临时截图记录？")
+                .setTitle("删除所选 ${toDelete.size} 张记录？")
                 .setMessage("不会影响已保存到系统相册的图片。")
+                .setPositiveButton("删除") { _, _ ->
+                    val deleted = app.historyRepo.deleteHistoryItems(toDelete)
+                    exitHistorySelectionMode()
+                    Toast.makeText(this, "已删除 $deleted 张临时记录", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+
+        binding.btnClearHistory.setOnClickListener {
+            if (currentHistoryItems.isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(this)
+                .setTitle("清空全部临时截图记录？")
+                .setMessage("将清空全部 ${currentHistoryItems.size} 张临时记录，不会影响已保存到系统相册的图片。")
                 .setPositiveButton("清空") { _, _ ->
+                    exitHistorySelectionMode()
                     app.historyRepo.clearHistory()
                     refreshHistory()
                 }
@@ -614,16 +708,71 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         }
     }
 
+    private fun updateHistoryLimitLabels(limit: Int) {
+        binding.tvHistoryLimit.text = "保存上限：${limit} 张（最高 ${AppPrefs.MAX_HISTORY_MAX} 张）"
+        binding.tvHistorySubtitle.text = "保留最近 ${limit} 张临时记录，点击可操作，长按或点「选择」可批量删除"
+        if (selectedTabId == R.id.nav_history) {
+            updateHeaderSubtitle()
+        }
+        binding.tvHistoryTitle.text = if (currentHistoryItems.isEmpty()) {
+            "临时截图记录"
+        } else {
+            "临时截图记录（${currentHistoryItems.size} / ${limit}）"
+        }
+    }
+
+    private fun toggleHistoryItemSelection(item: HistoryItem) {
+        val path = item.file.absolutePath
+        if (!selectedHistoryPaths.add(path)) {
+            selectedHistoryPaths.remove(path)
+        }
+        refreshHistorySelectionUi()
+    }
+
+    private fun exitHistorySelectionMode() {
+        historySelectionMode = false
+        selectedHistoryPaths.clear()
+        refreshHistorySelectionUi()
+    }
+
+    private fun refreshHistorySelectionUi() {
+        val hasItems = currentHistoryItems.isNotEmpty()
+        if (!hasItems && historySelectionMode) {
+            historySelectionMode = false
+            selectedHistoryPaths.clear()
+        }
+
+        binding.btnSelectHistory.visibility = if (hasItems) View.VISIBLE else View.GONE
+        binding.btnClearHistory.visibility = if (hasItems) View.VISIBLE else View.GONE
+        binding.btnSelectHistory.text = if (historySelectionMode) "取消选择" else "选择"
+
+        binding.historySelectionBar.visibility = if (historySelectionMode && hasItems) View.VISIBLE else View.GONE
+        val selectedCount = selectedHistoryPaths.size
+        binding.tvSelectedCount.text = "已选 $selectedCount 张"
+        val allSelected = hasItems && selectedCount >= currentHistoryItems.size
+        binding.btnSelectAllHistory.text = if (allSelected) "全不选" else "全选"
+        binding.btnDeleteSelectedHistory.isEnabled = selectedCount > 0
+        binding.btnDeleteSelectedHistory.alpha = if (selectedCount > 0) 1.0f else 0.4f
+
+        historyAdapter.updateSelection(historySelectionMode, selectedHistoryPaths)
+    }
+
     private fun refreshHistory() {
         val list = app.historyRepo.listHistory()
+        currentHistoryItems = list
+        val validPaths = list.mapTo(HashSet()) { it.file.absolutePath }
+        selectedHistoryPaths.retainAll(validPaths)
+
         historyAdapter.submitList(list)
+        val limit = app.prefs.historyMaxCount
         binding.tvHistoryTitle.text = if (list.isEmpty()) {
-            "临时截图记录（点击可操作）"
+            "临时截图记录"
         } else {
-            "临时截图记录（${list.size} 张）"
+            "临时截图记录（${list.size} / ${limit}）"
         }
         binding.tvEmptyHistory.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         binding.rvHistory.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        refreshHistorySelectionUi()
     }
 
     private fun showHistoryItemDialog(item: HistoryItem) {

@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.Parcel
 import android.os.SharedMemory
 import android.os.SystemClock
@@ -40,7 +41,8 @@ import java.util.concurrent.TimeUnit
  * - Hooks `WindowManagerService.onTransact` to expose a UID-verified Binder bridge for full-screen
  *   capture (including optional FLAG_SECURE layers), status-bar shade collapse, config sync, and ACK.
  * - Hooks `PointerEventDispatcher.onInputEvent` to recognize bottom-left / bottom-right inward
- *   corner swipes immediately after device boot (zero visible overlay).
+ *   corner swipes immediately after device boot (zero visible overlay) and pilfers the active
+ *   touch stream upon trigger so Launcher Recents / system gestures cancel cleanly.
  * - Includes ColorOS 16/17 (OnePlus / OPPO `OplusAppStartupManager` & `OplusStartupStrategy`)
  *   scoped cold-start bypass + automatic `CornerCaptureActivity` trampoline fallback so corner
  *   swipes reliably wake ASnapper even immediately after reboot or Hans background freeze.
@@ -58,6 +60,12 @@ class ASnapperXposedModule : XposedModule() {
 
     @Volatile
     private var cachedSystemContext: Context? = null
+
+    @Volatile
+    private var cachedWms: Any? = null
+
+    @Volatile
+    private var cachedInputManager: Any? = null
 
     private val cornerSwipeDetector = CornerSwipeDetector()
 
@@ -506,12 +514,100 @@ class ASnapperXposedModule : XposedModule() {
                 cornerSwipeDetector.onInputEvent(
                     event = inputEvent,
                     contextProvider = { resolveSystemContext() },
-                    onTrigger = { dispatchCornerSwipeCaptureAsync() }
+                    onTrigger = {
+                        pilferPointerEventDispatcher(chain.thisObject)
+                        dispatchCornerSwipeCaptureAsync()
+                    }
                 )
             } catch (_: Throwable) {
             }
         }
         chain.proceed()
+    }
+
+    /**
+     * Immediately pilfers the in-flight pointer stream on `PointerEventDispatcher`'s input monitor
+     * channel so Android's `InputDispatcher` delivers `ACTION_CANCEL` to Launcher's Recents /
+     * Overview gesture monitor, assistant corner monitors, and underlying apps.
+     */
+    private fun pilferPointerEventDispatcher(dispatcher: Any?) {
+        if (dispatcher == null) return
+        val identity = Binder.clearCallingIdentity()
+        try {
+            val token = extractInputChannelToken(dispatcher) ?: return
+            val inputMgr = resolveInputManager() ?: return
+            val pilferMethod = inputMgr.javaClass.getMethod("pilferPointers", IBinder::class.java)
+            pilferMethod.invoke(inputMgr, token)
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "pilferPointers failed: ${t.message}")
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
+    private fun extractInputChannelToken(dispatcher: Any): IBinder? {
+        // 1. Try InputEventReceiver#getToken()
+        var cur: Class<*>? = dispatcher.javaClass
+        while (cur != null && cur != Any::class.java) {
+            try {
+                val m = cur.getDeclaredMethod("getToken")
+                m.isAccessible = true
+                val tok = m.invoke(dispatcher) as? IBinder
+                if (tok != null) return tok
+            } catch (_: Throwable) {
+            }
+            cur = cur.superclass
+        }
+        // 2. Fallback: InputEventReceiver#mInputChannel.getToken()
+        cur = dispatcher.javaClass
+        while (cur != null && cur != Any::class.java) {
+            try {
+                val f = cur.getDeclaredField("mInputChannel")
+                f.isAccessible = true
+                val channel = f.get(dispatcher)
+                if (channel != null) {
+                    val tok = channel.javaClass.getMethod("getToken").invoke(channel) as? IBinder
+                    if (tok != null) return tok
+                }
+            } catch (_: Throwable) {
+            }
+            cur = cur.superclass
+        }
+        return null
+    }
+
+    private fun resolveInputManager(): Any? {
+        cachedInputManager?.let { return it }
+        // 1. Direct in-process InputManagerService via WindowManagerService.mInputManager
+        val wms = cachedWms
+        if (wms != null) {
+            var cur: Class<*>? = wms.javaClass
+            while (cur != null && cur != Any::class.java) {
+                try {
+                    val f = cur.getDeclaredField("mInputManager")
+                    f.isAccessible = true
+                    val ims = f.get(wms)
+                    if (ims != null) {
+                        cachedInputManager = ims
+                        return ims
+                    }
+                } catch (_: Throwable) {
+                }
+                cur = cur.superclass
+            }
+        }
+        // 2. Fallback: IInputManager service via ServiceManager
+        return try {
+            val sm = Class.forName("android.os.ServiceManager")
+            val binder = sm.getMethod("getService", String::class.java).invoke(null, "input") as? IBinder
+                ?: return null
+            val stub = Class.forName("android.hardware.input.IInputManager\$Stub")
+            val im = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            if (im != null) cachedInputManager = im
+            im
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun dispatchCornerSwipeCaptureAsync() {
@@ -800,12 +896,15 @@ class ASnapperXposedModule : XposedModule() {
     }
 
     private fun createWmsTransactHooker(): XposedInterface.Hooker = XposedInterface.Hooker { chain ->
-        // Capture WindowManagerService.mContext once on the earliest boot transaction so
-        // CornerSwipeDetector has a valid Context immediately after boot even before the app opens.
-        if (cachedSystemContext == null) {
+        // Capture WindowManagerService instance & mContext once on the earliest boot transaction so
+        // CornerSwipeDetector and pilferPointers work immediately after boot before the app opens.
+        if (cachedWms == null || cachedSystemContext == null) {
             val wmsObj = chain.thisObject
             if (wmsObj != null && wmsObj.javaClass.name.contains("WindowManagerService")) {
-                extractWmsContext(wmsObj)?.let { cachedSystemContext = it }
+                if (cachedWms == null) cachedWms = wmsObj
+                if (cachedSystemContext == null) {
+                    extractWmsContext(wmsObj)?.let { cachedSystemContext = it }
+                }
             }
         }
 

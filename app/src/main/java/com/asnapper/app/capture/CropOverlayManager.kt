@@ -55,9 +55,16 @@ class CropOverlayManager(private val context: Context) {
         }
 
         lateinit var cropView: CropSelectionView
-        cropView = CropSelectionView(context, screenshot) { rect ->
-            repositionBar(actionBar, rect, root.width, root.height, density)
-        }
+        cropView = CropSelectionView(
+            context = context,
+            screenshot = screenshot,
+            onSelectionChanged = { rect ->
+                repositionBar(actionBar, rect, root.width, root.height, density)
+            },
+            onDoubleTapInsideCancel = {
+                dismiss()
+            }
+        )
 
         fun extractCropped(): Pair<Bitmap, Rect> {
             val rect = cropView.getCropRectInBitmap()
@@ -84,7 +91,6 @@ class CropOverlayManager(private val context: Context) {
             }
         }
 
-        actionBar.addView(makeActionButton("取消") { dismiss() })
         actionBar.addView(makeActionButton("全屏") {
             cropView.selectFullScreen()
         })
@@ -124,7 +130,7 @@ class CropOverlayManager(private val context: Context) {
 
         // Top hint banner
         val hintBanner = TextView(context).apply {
-            text = "拖动框选截取区域 · 点「贴图」悬浮置顶"
+            text = "拖动框选区域 · 双击选区内取消 · 点「贴图」置顶"
             textSize = 12.5f
             setTextColor(Color.WHITE)
             setBackgroundResource(R.drawable.bg_pin_toolbar)

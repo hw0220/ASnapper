@@ -51,7 +51,7 @@ class PinnedWindowController(
     private lateinit var imageContainer: FrameLayout
     private lateinit var imageView: ImageView
     private lateinit var cornerOverlay: CornerBracketsOverlayView
-    private lateinit var toolbarFlow: PinToolbarFlowLayout
+    private lateinit var toolbarGrid: LinearLayout
     private lateinit var opacityRow: LinearLayout
     private lateinit var dockedView: TextView
 
@@ -158,15 +158,26 @@ class PinnedWindowController(
             FrameLayout.LayoutParams(imgWidthPx, imgHeightPx)
         )
 
-        // Responsive auto-wrapping toolbar (1 row on wide pins, automatically wraps to 2 balanced 5+5 rows on narrower pins)
-        toolbarFlow = PinToolbarFlowLayout(context).apply {
+        // Fixed 2-row x 5-button toolbar (never changes layout with pin size)
+        toolbarGrid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_pin_toolbar)
-            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
+            setPadding((6 * density).toInt(), (5 * density).toInt(), (6 * density).toInt(), (5 * density).toInt())
             visibility = View.GONE
             elevation = 10 * density
         }
 
+        val row1 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val row2 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         fun addToolBtn(
+            row: LinearLayout,
             label: String,
             colorHex: String = "#FFFFFF",
             bold: Boolean = false,
@@ -175,53 +186,72 @@ class PinnedWindowController(
             val tv = TextView(context).apply {
                 text = label
                 textSize = 12.5f
+                gravity = Gravity.CENTER
+                maxLines = 1
                 setTextColor(Color.parseColor(colorHex))
                 if (bold) setTypeface(null, Typeface.BOLD)
-                setPadding((9 * density).toInt(), (6 * density).toInt(), (9 * density).toInt(), (6 * density).toInt())
+                setPadding((4 * density).toInt(), (7 * density).toInt(), (4 * density).toInt(), (7 * density).toInt())
                 setOnClickListener { onClick() }
             }
-            toolbarFlow.addView(tv)
+            row.addView(
+                tv,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
         }
 
-        addToolBtn("编辑", "#60A5FA") {
+        // Row 1 (5 buttons)
+        addToolBtn(row1, "编辑", "#60A5FA") {
             setControlsVisible(false)
             ImageEditorActivity.start(context, filePath, pinId = pinId)
         }
-        addToolBtn("提字", "#34D399") {
+        addToolBtn(row1, "提字", "#34D399") {
             setControlsVisible(false)
             OcrResultActivity.start(context, filePath)
         }
-        addToolBtn("历史", "#FBBF24") {
+        addToolBtn(row1, "历史", "#FBBF24") {
             setControlsVisible(false)
             HistoryPickerActivity.start(context, pinId = pinId)
         }
-        addToolBtn("分享", "#38BDF8") {
+        addToolBtn(row1, "分享", "#38BDF8") {
             setControlsVisible(false)
             ASnapperApp.from(context).historyRepo.shareBitmap(bitmap)
         }
-        addToolBtn("透明") {
+        addToolBtn(row1, "透明") {
             opacityRow.visibility = if (opacityRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             safeUpdateLayout()
         }
-        addToolBtn("贴边") {
+
+        // Row 2 (5 buttons)
+        addToolBtn(row2, "贴边") {
             dockToEdge()
         }
-        addToolBtn("锁定") {
+        addToolBtn(row2, "锁定") {
             setLocked(true)
         }
-        addToolBtn("复制") {
+        addToolBtn(row2, "复制") {
             val ok = ASnapperApp.from(context).historyRepo.copyBitmapToClipboard(bitmap)
             Toast.makeText(context, if (ok) "已复制到剪贴板，可直接粘贴" else "复制失败", Toast.LENGTH_SHORT).show()
             setControlsVisible(false)
         }
-        addToolBtn("保存") {
+        addToolBtn(row2, "保存") {
             val ok = ASnapperApp.from(context).historyRepo.saveBitmapToGallery(bitmap)
             Toast.makeText(context, if (ok) "已保存到相册 Pictures/ASnapper" else "保存失败", Toast.LENGTH_SHORT).show()
             setControlsVisible(false)
         }
-        addToolBtn("关闭", "#FF4D4F", bold = true) {
+        addToolBtn(row2, "关闭", "#FF4D4F", bold = true) {
             dismiss(notifyCallback = true)
         }
+
+        toolbarGrid.addView(
+            row1,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        toolbarGrid.addView(
+            row2,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (2 * density).toInt()
+            }
+        )
 
         // Opacity slider row (consistent 0% = clear .. 80% = transparent)
         val opacityLabel = TextView(context).apply {
@@ -254,7 +284,7 @@ class PinnedWindowController(
             addView(seekBar, LinearLayout.LayoutParams((130 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
-        // Explicit WRAP_CONTENT on every child so imageContainer NEVER stretches to toolbar width!
+        // Explicit WRAP_CONTENT on imageContainer so it NEVER stretches to toolbar width!
         root.addView(
             dockedView,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -264,9 +294,9 @@ class PinnedWindowController(
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
         root.addView(
-            toolbarFlow,
+            toolbarGrid,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                computeFixedToolbarWidthPx(),
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = (6 * density).toInt()
@@ -298,7 +328,6 @@ class PinnedWindowController(
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
-        updateToolbarMaxWidth(lp.x)
         setupImageAndCornerGestures(lp)
         setupDockedTabGesture(lp)
 
@@ -312,14 +341,24 @@ class PinnedWindowController(
         }
     }
 
-    private fun updateToolbarMaxWidth(winX: Int) {
-        val sw = screenWidth()
-        val margin = (14 * density).roundToInt()
-        val availableFromX = (sw - winX.coerceAtLeast(0) - margin).coerceAtLeast((156 * density).roundToInt())
-        val screenCap = (sw - margin * 2).coerceAtLeast((180 * density).roundToInt())
-        // Follow the pinned image's width cleanly (wraps to 2 rows when image is narrow, 1 row when wide)
-        val desired = imgWidthPx.coerceIn((184 * density).roundToInt(), screenCap)
-        toolbarFlow.maxAllowedWidthPx = min(desired, availableFromX)
+    private fun computeFixedToolbarWidthPx(): Int {
+        val margin = (16 * density).roundToInt()
+        val maxScreenWidth = (screenWidth() - margin * 2).coerceAtLeast((200 * density).roundToInt())
+        return min((256 * density).roundToInt(), maxScreenWidth)
+    }
+
+    private fun ensureToolbarFitsOnScreen(lp: WindowManager.LayoutParams) {
+        val toolbarW = computeFixedToolbarWidthPx()
+        val params = toolbarGrid.layoutParams
+        if (params.width != toolbarW) {
+            params.width = toolbarW
+            toolbarGrid.layoutParams = params
+        }
+        val margin = (10 * density).roundToInt()
+        val maxX = (screenWidth() - toolbarW - margin).coerceAtLeast(margin)
+        if (lp.x > maxX) {
+            lp.x = maxX
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -393,9 +432,6 @@ class PinnedWindowController(
                         val minVisible = (44 * density).roundToInt()
                         lp.x = (startWinX + dx.roundToInt()).coerceIn(-imgWidthPx + minVisible, screenWidth() - minVisible)
                         lp.y = (startWinY + dy.roundToInt()).coerceIn(-imgHeightPx / 2, screenHeight() - minVisible)
-                        if (controlsVisible) {
-                            updateToolbarMaxWidth(lp.x)
-                        }
                         safeUpdateLayout()
                     }
                     true
@@ -466,7 +502,6 @@ class PinnedWindowController(
             }
             CornerBracketsOverlayView.Corner.NONE -> Unit
         }
-        updateToolbarMaxWidth(lp.x)
         safeUpdateLayout()
     }
 
@@ -533,10 +568,10 @@ class PinnedWindowController(
 
     private fun setControlsVisible(visible: Boolean) {
         controlsVisible = visible
-        toolbarFlow.visibility = if (visible) View.VISIBLE else View.GONE
+        toolbarGrid.visibility = if (visible) View.VISIBLE else View.GONE
         cornerOverlay.isMenuActive = visible
         if (visible) {
-            windowParams?.let { lp -> updateToolbarMaxWidth(lp.x) }
+            windowParams?.let { lp -> ensureToolbarFitsOnScreen(lp) }
         } else {
             opacityRow.visibility = View.GONE
         }
@@ -596,7 +631,7 @@ class PinnedWindowController(
             lp.x = (newW * xFrac - imgWidthPx / 2f).roundToInt().coerceIn(-imgWidthPx + minVisible, newW - minVisible)
             lp.y = (newH * yFrac - imgHeightPx / 2f).roundToInt().coerceIn(statusBarTopInset(), (newH - minVisible).coerceAtLeast(statusBarTopInset()))
             if (controlsVisible) {
-                updateToolbarMaxWidth(lp.x)
+                ensureToolbarFitsOnScreen(lp)
             }
         }
         safeUpdateLayout()
@@ -639,7 +674,6 @@ class PinnedWindowController(
         imgWidthPx = w
         imgHeightPx = h
         syncImageViewSize()
-        windowParams?.let { lp -> updateToolbarMaxWidth(lp.x) }
         safeUpdateLayout()
     }
 

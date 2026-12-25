@@ -194,9 +194,10 @@ internal class CornerSwipeDetector {
         val dist = hypot(inwardX.toDouble(), upwardY.toDouble()).toFloat()
         if (dist < swipeThresholdPx) return
 
-        // Require diagonal inward trajectory (~15°..75°):
-        // cleanly rejects horizontal edge-back / nav-bar app switches and vertical home swipes.
-        if (inwardX < dist * MIN_AXIS_RATIO || upwardY < dist * MIN_AXIS_RATIO) {
+        // Require crisp inward diagonal trajectory (~13°..61° from horizontal):
+        // - inwardX >= dist * 0.48f cleanly rejects steep bottom-up Recents / Home swipes (>61°)
+        // - upwardY >= dist * 0.22f cleanly rejects flat horizontal edge-back / nav-bar swipes (<13°)
+        if (inwardX < dist * MIN_INWARD_RATIO || upwardY < dist * MIN_UPWARD_RATIO) {
             return
         }
 
@@ -233,7 +234,8 @@ internal class CornerSwipeDetector {
         private const val CORNER_LEFT_ACTIVE = 1
         private const val CORNER_RIGHT_ACTIVE = 2
 
-        private const val MIN_AXIS_RATIO = 0.25f
+        private const val MIN_INWARD_RATIO = 0.48f
+        private const val MIN_UPWARD_RATIO = 0.22f
         private const val MAX_SWIPE_DURATION_MS = 850L
         private const val TRIGGER_COOLDOWN_MS = 1200L
     }

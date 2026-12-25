@@ -74,6 +74,26 @@ class HistoryRepository(private val context: Context) {
         }
     }
 
+    fun deleteHistoryItems(files: Collection<File>): Int {
+        var deleted = 0
+        for (file in files) {
+            if (file.exists() && file.delete()) {
+                deleted++
+            }
+        }
+        if (deleted > 0) {
+            notifyChanged()
+        }
+        return deleted
+    }
+
+    fun pruneToLimit() {
+        val removed = pruneOldHistory()
+        if (removed > 0) {
+            notifyChanged()
+        }
+    }
+
     fun clearHistory() {
         historyDir.listFiles()?.forEach { it.delete() }
         notifyChanged()
@@ -153,16 +173,25 @@ class HistoryRepository(private val context: Context) {
         }
     }
 
-    private fun pruneOldHistory() {
-        val files = historyDir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return
-        if (files.size > MAX_HISTORY) {
-            files.sortedByDescending { it.lastModified() }
-                .drop(MAX_HISTORY)
-                .forEach { it.delete() }
+    private fun currentMaxHistory(): Int {
+        return try {
+            com.asnapper.app.ASnapperApp.from(context).prefs.historyMaxCount
+        } catch (_: Throwable) {
+            AppPrefs.DEFAULT_HISTORY_MAX
         }
     }
 
-    companion object {
-        private const val MAX_HISTORY = 30
+    private fun pruneOldHistory(): Int {
+        val maxHistory = currentMaxHistory()
+        val files = historyDir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return 0
+        var removed = 0
+        if (files.size > maxHistory) {
+            files.sortedByDescending { it.lastModified() }
+                .drop(maxHistory)
+                .forEach {
+                    if (it.delete()) removed++
+                }
+        }
+        return removed
     }
 }
