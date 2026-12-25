@@ -218,7 +218,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Battery optimization exemption (Samsung One UI keep-alive & reboot auto-start) -->
+            <!-- Battery optimization exemption -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -235,7 +235,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="4. 电池不受限制（防三星休眠）"
+                        android:text="4. 忽略电池优化（推荐）"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -243,7 +243,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="确保手机重启自启和长期后台不掉线"
+                        android:text="保持边缘手势条与悬浮贴图在后台稳定运行"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -259,51 +259,9 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- OEM Auto-Start (OPPO / OnePlus ColorOS mandatory for boot auto-start) -->
+            <!-- LSPosed API 102 activation guide (shown only when module is not yet active) -->
             <LinearLayout
-                android:id="@+id/rowAutoStartPerm"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="5. 系统自启动与后台运行（OPPO/一加必开）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="ColorOS 需在自启动白名单中允许，重启才会自动启动"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/btnAutoStartPerm"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="6dp"
-                    android:text="去设置"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- OEM Boot & LSPosed Tip -->
-            <LinearLayout
-                android:id="@+id/samsungTipBox"
+                android:id="@+id/lspGuideBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
@@ -312,22 +270,12 @@
                 android:padding="10dp">
 
                 <TextView
-                    android:id="@+id/tvOemTipText"
+                    android:id="@+id/tvLspGuideText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 PinSnap，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
                     android:textColor="@color/primary_dark"
                     android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/btnOpenAppInfo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="打开本应用信息页 →"
-                    android:textColor="@color/primary"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 

@@ -210,22 +210,6 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
                 }
             }
         }
-
-        binding.btnAutoStartPerm.setOnClickListener {
-            val ok = OemAutoStartHelper.openOemAutoStartSettings(this)
-            if (ok) {
-                Toast.makeText(this, "请开启「允许自启动」及「允许后台活动」", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(this, "请前往系统设置 → 应用管理中允许自启动", Toast.LENGTH_LONG).show()
-            }
-        }
-
-        binding.btnOpenAppInfo.setOnClickListener {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-        }
     }
 
     private fun handleLspModuleStatusClick() {
@@ -376,20 +360,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             }
         }
 
-        // Style OEM auto-start shortcut button
-        styleCustomBadge(binding.btnAutoStartPerm, "去设置", R.color.primary, R.color.primary_soft)
-
-        if (OemAutoStartHelper.isOppoOrOnePlus()) {
-            binding.tvOemTipText.text =
-                "一加 / OPPO (ColorOS) 重启自启提示：请点击上方第 5 项开启「允许自启动」，并在应用信息 → 耗电管理中开启「允许完全后台行为」；LSPosed 模块首次勾选 system 后需重启一次，后续更新支持 API 102 热重载。"
-            binding.samsungTipBox.visibility = View.VISIBLE
-        } else if (!lspOk) {
-            binding.tvOemTipText.text =
-                "LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 PinSnap，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
-            binding.samsungTipBox.visibility = View.VISIBLE
-        } else {
-            binding.samsungTipBox.visibility = View.GONE
-        }
+        binding.lspGuideBox.visibility = if (lspOk) View.GONE else View.VISIBLE
     }
 
     private fun stylePermBadge(tv: TextView, granted: Boolean, grantedText: String = "已开启 ✓") {

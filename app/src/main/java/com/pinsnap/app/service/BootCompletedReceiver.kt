@@ -11,9 +11,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val supported = action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
-            action == "android.intent.action.QUICKBOOT_POWERON" ||
-            action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == Intent.ACTION_USER_UNLOCKED
 
@@ -22,7 +19,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val app = PinSnapApp.from(context)
         if (!app.prefs.autoStartOnBoot || !app.hasOverlayPermission()) return
 
-        // Immediate sync + delayed retry for ColorOS / One UI post-boot window service readiness
+        // Immediate sync + delayed retry until WindowManager is ready post-boot
         app.syncOverlayServices()
         Handler(Looper.getMainLooper()).postDelayed({
             if (app.prefs.autoStartOnBoot && app.hasOverlayPermission()) {

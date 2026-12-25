@@ -384,7 +384,6 @@ internal object SystemScreenCapturer {
         screenshotObj: Any,
         route: String
     ): CaptureOutput.HardwareBufferResult? {
-        val cls = screenshotObj.javaClass
         val hwBuf = (tryInvokeNoArg(screenshotObj, "getHardwareBuffer")
             ?: tryInvokeNoArg(screenshotObj, "getGraphicBuffer")?.let { gb ->
                 // Android 11 GraphicBuffer -> HardwareBuffer

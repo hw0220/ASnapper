@@ -4,7 +4,6 @@
     <color name="primary_dark">#1D4ED8</color>
     <color name="primary_soft">#EFF6FF</color>
     <color name="surface_bg">#F5F7FB</color>
-    <color name="card_bg">#FFFFFF</color>
     <color name="text_primary">#0F172A</color>
     <color name="text_secondary">#64748B</color>
     <color name="status_ok">#16A34A</color>
@@ -14,5 +13,4 @@
     <color name="danger">#EF4444</color>
     <color name="editor_bg">#111827</color>
     <color name="editor_panel">#1F2937</color>
-    <color name="ic_launcher_bg">#2563EB</color>
 </resources>

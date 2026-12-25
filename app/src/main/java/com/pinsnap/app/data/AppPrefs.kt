@@ -68,13 +68,7 @@ class AppPrefs(context: Context) {
      * 2 = TRIGGER_SWIPE (仅滑动)
      */
     var edgeTriggerMode: Int
-        get() {
-            if (sp.contains(KEY_EDGE_TRIGGER_MODE)) {
-                return sp.getInt(KEY_EDGE_TRIGGER_MODE, TRIGGER_BOTH).coerceIn(0, 2)
-            }
-            // Migrate legacy boolean cleanly
-            return if (sp.getBoolean(KEY_EDGE_TAP, true)) TRIGGER_BOTH else TRIGGER_SWIPE
-        }
+        get() = sp.getInt(KEY_EDGE_TRIGGER_MODE, TRIGGER_BOTH).coerceIn(0, 2)
         set(value) = sp.edit().putInt(KEY_EDGE_TRIGGER_MODE, value.coerceIn(0, 2)).apply()
 
     var areaCropEnabled: Boolean
@@ -118,7 +112,6 @@ class AppPrefs(context: Context) {
         private const val KEY_EDGE_ACTIVE_TRANS = "edge_active_trans_pct"
         private const val KEY_EDGE_IDLE_TRANS = "edge_idle_trans_pct"
         private const val KEY_EDGE_IDLE_DELAY_SEC = "edge_idle_delay_sec"
-        private const val KEY_EDGE_TAP = "edge_tap"
         private const val KEY_EDGE_TRIGGER_MODE = "edge_trigger_mode"
         private const val KEY_AREA_CROP = "area_crop"
         private const val KEY_AUTO_SAVE = "auto_save"

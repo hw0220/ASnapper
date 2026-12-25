@@ -1,8 +1,5 @@
 package com.pinsnap.app.service
 
-import android.app.PendingIntent
-import android.content.Intent
-import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.pinsnap.app.PinSnapApp

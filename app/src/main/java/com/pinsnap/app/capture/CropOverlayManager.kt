@@ -1,7 +1,6 @@
 package com.pinsnap.app.capture
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -26,14 +25,12 @@ class CropOverlayManager(private val context: Context) {
 
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var overlayView: FrameLayout? = null
-    private var currentScreenshot: Bitmap? = null
 
     fun show(screenshot: Bitmap) {
         dismiss()
         val app = PinSnapApp.from(context)
         app.pinManager.acquireHideToken(HIDE_TOKEN)
         app.edgeGestureManager.setTemporaryHidden(true)
-        currentScreenshot = screenshot
         val density = context.resources.displayMetrics.density
 
         val root = object : FrameLayout(context) {
@@ -234,7 +231,6 @@ class CropOverlayManager(private val context: Context) {
             }
         }
         overlayView = null
-        currentScreenshot = null
         val app = PinSnapApp.from(context)
         app.pinManager.releaseHideToken(HIDE_TOKEN)
         app.edgeGestureManager.setTemporaryHidden(false)

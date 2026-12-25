@@ -2,7 +2,6 @@ package com.pinsnap.app
 
 import android.app.Application
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
@@ -35,7 +34,6 @@ class PinSnapApp : Application() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isCapturing = false
-    private var lastDisplayRotation = -1
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
@@ -58,7 +56,6 @@ class PinSnapApp : Application() {
         cropOverlayManager = CropOverlayManager(this)
 
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        lastDisplayRotation = dm.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: -1
         dm.registerDisplayListener(displayListener, mainHandler)
     }
 
@@ -68,10 +65,6 @@ class PinSnapApp : Application() {
     }
 
     private fun notifyDisplayMetricsChanged() {
-        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val rot = dm.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: lastDisplayRotation
-        lastDisplayRotation = rot
-
         // Reposition immediately + once more after 180ms once WindowManager settles landscape/portrait bounds
         val apply = {
             edgeGestureManager.onDisplayMetricsChanged()

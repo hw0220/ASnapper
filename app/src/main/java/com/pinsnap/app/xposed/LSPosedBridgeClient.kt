@@ -211,8 +211,6 @@ object LSPosedBridgeClient {
         val shm = readParcelableCompat(reply, SharedMemory::class.java) ?: return null
         val width = reply.readInt()
         val height = reply.readInt()
-        @Suppress("UNUSED_VARIABLE")
-        val rowBytes = reply.readInt()
         if (width <= 0 || height <= 0) {
             shm.close()
             return null

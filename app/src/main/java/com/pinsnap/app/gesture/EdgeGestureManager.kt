@@ -35,7 +35,6 @@ class EdgeGestureManager(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var isDraggingPosition = false
-    private var isFaded = false
     private var lastAppliedScreenW = 0
     private var lastAppliedScreenH = 0
 
@@ -43,7 +42,6 @@ class EdgeGestureManager(private val context: Context) {
         val pill = pillView ?: return@Runnable
         val prefs = PinSnapApp.from(context).prefs
         if (!prefs.edgeIdleFadeEnabled || isDraggingPosition) return@Runnable
-        isFaded = true
         pill.animate().cancel()
         pill.animate()
             .alpha(currentIdleAlpha())
@@ -98,7 +96,6 @@ class EdgeGestureManager(private val context: Context) {
         val prefs = PinSnapApp.from(context).prefs
         val targetActive = currentActiveAlpha()
         mainHandler.removeCallbacks(fadeOutRunnable)
-        isFaded = false
         pill.animate().cancel()
         if (abs(pill.alpha - targetActive) > 0.02f) {
             pill.animate()
@@ -395,7 +392,6 @@ class EdgeGestureManager(private val context: Context) {
         rootView = null
         pillView = null
         layoutParams = null
-        isFaded = false
         isDraggingPosition = false
     }
 

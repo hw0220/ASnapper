@@ -35,9 +35,6 @@ class PinSnapXposedModule : XposedModule() {
     @Volatile
     private var systemClassLoader: ClassLoader? = null
 
-    @Volatile
-    private var wmsHookHandle: XposedInterface.HookHandle? = null
-
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         if (!param.isSystemServer) {
             // Only operate inside system_server; detach immediately from any other process (API 102).
@@ -53,7 +50,7 @@ class PinSnapXposedModule : XposedModule() {
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
         systemClassLoader = param.classLoader
-        installWmsTransactHook(param.classLoader, oldHandle = null)
+        installWmsTransactHook(param.classLoader)
     }
 
     override fun onHotReloading(param: HotReloadingParam): Boolean {
@@ -83,7 +80,7 @@ class PinSnapXposedModule : XposedModule() {
                 try {
                     val targetClass = oldHandle.executable.declaringClass
                     systemClassLoader = targetClass.classLoader
-                    wmsHookHandle = oldHandle.replaceHook(createWmsTransactHooker())
+                    oldHandle.replaceHook(createWmsTransactHooker())
                     replaced = true
                     log(
                         Log.INFO,
@@ -102,15 +99,12 @@ class PinSnapXposedModule : XposedModule() {
         if (!replaced) {
             val cl = systemClassLoader ?: Thread.currentThread().contextClassLoader
             if (cl != null) {
-                installWmsTransactHook(cl, oldHandle = null)
+                installWmsTransactHook(cl)
             }
         }
     }
 
-    private fun installWmsTransactHook(
-        classLoader: ClassLoader,
-        oldHandle: XposedInterface.HookHandle?
-    ) {
+    private fun installWmsTransactHook(classLoader: ClassLoader) {
         try {
             val wmsClass = Class.forName(WMS_CLASS_NAME, false, classLoader)
             val onTransact = findOnTransactMethod(wmsClass)
@@ -119,16 +113,11 @@ class PinSnapXposedModule : XposedModule() {
                 return
             }
 
-            val hooker = createWmsTransactHooker()
-            wmsHookHandle = if (oldHandle != null) {
-                oldHandle.replaceHook(hooker)
-            } else {
-                hook(onTransact)
-                    .setId(HOOK_ID_WMS_TRANSACT)
-                    .setPriority(XposedInterface.PRIORITY_HIGHEST)
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept(hooker)
-            }
+            hook(onTransact)
+                .setId(HOOK_ID_WMS_TRANSACT)
+                .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept(createWmsTransactHooker())
             log(
                 Log.INFO,
                 TAG,
@@ -269,7 +258,6 @@ class PinSnapXposedModule : XposedModule() {
                     reply.writeParcelable(shm, 0)
                     reply.writeInt(bmp.width)
                     reply.writeInt(bmp.height)
-                    reply.writeInt(bmp.rowBytes)
                 } finally {
                     try {
                         shm?.close()
