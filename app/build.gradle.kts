@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val versionProps = Properties().apply {
+    val file = rootProject.file("version.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 12
+val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim().orEmpty().ifEmpty { "1.6.1" }
 
 android {
     namespace = "com.asnapper.app"
@@ -11,8 +22,8 @@ android {
         applicationId = "com.asnapper.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -40,6 +51,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {

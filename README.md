@@ -55,9 +55,10 @@
 
 ## 环境与编译
 
+- **当前版本**：见根目录 [`version.properties`](version.properties)（`VERSION_NAME` / `VERSION_CODE` 统一驱动 Gradle、应用界面展示、本地打包脚本与 GitHub Release 标签）
 - **最低支持**：Android 11（API 30+）
 - **Xposed API**：`io.github.libxposed:api:102.0.0` / `io.github.libxposed:service:102.0.0`
-- **编译环境**：JDK 17+ + Android SDK 35 + Gradle 8.8+（Kotlin 2.0.21 + AGP 8.7.3）
+- **编译环境**：JDK 17+ + Android SDK 35 + Gradle 8.9+（Kotlin 2.0.21 + AGP 8.7.3）
 
 ```bash
 # 编译 Debug APK

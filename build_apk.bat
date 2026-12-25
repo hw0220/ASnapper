@@ -15,7 +15,12 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b %ERRORLEVEL%
 )
 
-copy /Y "C:\Android\builds\ASnapper\app\outputs\apk\debug\app-debug.apk" "ASnapper-v1.6.0.apk" >nul
+set APP_VERSION=dev
+for /f "tokens=1,2 delims==" %%A in (version.properties) do (
+    if "%%A"=="VERSION_NAME" set APP_VERSION=%%B
+)
+
+copy /Y "C:\Android\builds\ASnapper\app\outputs\apk\debug\app-debug.apk" "ASnapper-v%APP_VERSION%-LSPosed-API102-debug.apk" >nul
 echo.
-echo [编译成功] 已生成安装包：ASnapper-v1.6.0.apk
+echo [编译成功] 已生成安装包：ASnapper-v%APP_VERSION%-LSPosed-API102-debug.apk
 pause

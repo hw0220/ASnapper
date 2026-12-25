@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.button.MaterialButton
 import com.asnapper.app.ASnapperApp
+import com.asnapper.app.BuildConfig
 import com.asnapper.app.R
 import com.asnapper.app.data.AppPrefs
 import com.asnapper.app.data.HistoryItem
@@ -71,6 +72,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         app = ASnapperApp.from(this)
+        binding.tvAppTitle.text = "ASnapper v${BuildConfig.VERSION_NAME}"
 
         val density = resources.displayMetrics.density
         val padH = (16 * density).toInt()
@@ -304,6 +306,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             targets.joinToString("\n") { "• ${it.processName} (pid=${it.pid}, 状态=${it.state})" }
         }
         val msg = buildString {
+            appendLine("模块版本：v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})")
             appendLine("框架：${bridgeInfo.frameworkName} ${bridgeInfo.frameworkVersion} (${bridgeInfo.frameworkVersionCode})")
             appendLine("Xposed API：${bridgeInfo.apiVersion}")
             appendLine("模块运行代数：第 ${bridgeInfo.generation} 代")
