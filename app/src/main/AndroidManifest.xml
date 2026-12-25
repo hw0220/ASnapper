@@ -53,6 +53,16 @@
             android:taskAffinity=""
             android:theme="@style/Theme.ASnapper.DialogOverlay" />
 
+        <activity
+            android:name=".service.CornerCaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:finishOnTaskLaunch="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ASnapper.Trampoline" />
+
         <service
             android:name=".service.ASnapperForegroundService"
             android:exported="false"

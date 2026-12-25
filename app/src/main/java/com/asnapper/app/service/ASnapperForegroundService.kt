@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -22,6 +23,7 @@ import com.asnapper.app.ASnapperApp
 import com.asnapper.app.R
 import com.asnapper.app.ui.MainActivity
 import com.asnapper.app.xposed.ASnapperBridgeProtocol
+import com.asnapper.app.xposed.LSPosedBridgeClient
 import kotlin.math.sqrt
 
 class ASnapperForegroundService : Service(), SensorEventListener {
@@ -32,17 +34,18 @@ class ASnapperForegroundService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundSafe()
         syncShakeSensor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundSafe()
         val app = ASnapperApp.from(this)
         when (intent?.action) {
             ASnapperBridgeProtocol.ACTION_CORNER_SWIPE_CAPTURE -> {
+                LSPosedBridgeClient.ackCornerSwipeAsync()
                 vibrateLight()
-                app.triggerScreenshot(extraDelayMs = 0L)
+                app.triggerCornerSwipeCapture(extraDelayMs = 0L)
             }
             ACTION_CAPTURE -> {
                 app.dismissNotificationShade()
@@ -77,6 +80,24 @@ class ASnapperForegroundService : Service(), SensorEventListener {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startForegroundSafe() {
+        try {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+            // Do not crash cold background wakeup on Android 15–17 if FGS promotion is restricted;
+            // CornerCaptureActivity fallback will still deliver the screenshot cleanly.
+        }
+    }
 
     private fun syncShakeSensor() {
         val app = ASnapperApp.from(this)

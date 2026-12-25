@@ -132,7 +132,8 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
     ): Boolean {
         val svc = service ?: return false
         if ((svc.frameworkProperties and XposedService.PROP_CAP_REMOTE) == 0L) return false
-        return try {
+        var anySucceeded = false
+        try {
             svc.getRemotePreferences(ASnapperBridgeProtocol.REMOTE_PREFS_GROUP)
                 .edit()
                 .putBoolean(ASnapperBridgeProtocol.KEY_CORNER_ENABLED, enabled)
@@ -140,10 +141,30 @@ object LSPosedServiceManager : XposedServiceHelper.OnServiceListener {
                 .putInt(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP, zoneSizeDp)
                 .putInt(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP, swipeDistanceDp)
                 .apply()
-            true
+            anySucceeded = true
         } catch (_: Throwable) {
-            false
         }
+
+        // Also mirror to RemoteFile so system_server can always read fresh config across reboots
+        // even on Vector/LSPosed API 102 builds where RemotePreferences propagation may lag.
+        try {
+            svc.openRemoteFile(ASnapperBridgeProtocol.REMOTE_CONFIG_FILE).use { pfd ->
+                java.io.FileOutputStream(pfd.fileDescriptor).use { fos ->
+                    fos.channel.truncate(0)
+                    val payload = buildString {
+                        append(ASnapperBridgeProtocol.KEY_CORNER_ENABLED).append('=').append(enabled).append('\n')
+                        append(ASnapperBridgeProtocol.KEY_CORNER_MODE).append('=').append(cornerMode).append('\n')
+                        append(ASnapperBridgeProtocol.KEY_CORNER_ZONE_DP).append('=').append(zoneSizeDp).append('\n')
+                        append(ASnapperBridgeProtocol.KEY_CORNER_DISTANCE_DP).append('=').append(swipeDistanceDp).append('\n')
+                    }
+                    fos.write(payload.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                }
+            }
+            anySucceeded = true
+        } catch (_: Throwable) {
+        }
+        return anySucceeded
     }
 
     const val SYSTEM_SCOPE = "system"

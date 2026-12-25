@@ -35,6 +35,10 @@ internal class CornerSwipeDetector {
     @Volatile
     var swipeDistanceDp: Int = ASnapperBridgeProtocol.DEFAULT_CORNER_DISTANCE_DP
 
+    @Volatile
+    var triggerCount: Int = 0
+        private set
+
     private var trackingCorner: Int = CORNER_NONE
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var downX: Float = 0f
@@ -104,16 +108,39 @@ internal class CornerSwipeDetector {
 
         val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
         val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return
-        display.getRealMetrics(cachedMetrics)
 
-        val screenW = cachedMetrics.widthPixels.toFloat()
-        val screenH = cachedMetrics.heightPixels.toFloat()
-        val density = cachedMetrics.density.coerceAtLeast(1f)
+        var screenW = 0f
+        var screenH = 0f
+        var density = 0f
+        try {
+            display.getRealMetrics(cachedMetrics)
+            screenW = cachedMetrics.widthPixels.toFloat()
+            screenH = cachedMetrics.heightPixels.toFloat()
+            density = cachedMetrics.density
+        } catch (_: Throwable) {
+        }
+
+        if (screenW <= 0f || screenH <= 0f) {
+            try {
+                val mode = display.mode
+                screenW = mode.physicalWidth.toFloat()
+                screenH = mode.physicalHeight.toFloat()
+            } catch (_: Throwable) {
+            }
+        }
+        if (density <= 0f) {
+            density = try {
+                ctx.resources.displayMetrics.density
+            } catch (_: Throwable) {
+                3f
+            }
+        }
+        density = density.coerceAtLeast(1f)
         if (screenW <= 0f || screenH <= 0f) return
 
         val zonePx = (zoneSizeDp * density).coerceAtMost(minOf(screenW, screenH) * 0.45f)
-        val x = event.rawX
-        val y = event.rawY
+        val x = if (event.pointerCount > 0) event.getX(0) else event.rawX
+        val y = if (event.pointerCount > 0) event.getY(0) else event.rawY
 
         val mode = cornerMode
         val allowLeft = mode == ASnapperBridgeProtocol.CORNER_BOTH || mode == ASnapperBridgeProtocol.CORNER_LEFT
@@ -181,6 +208,7 @@ internal class CornerSwipeDetector {
 
         triggeredInCurrentGesture = true
         lastTriggerUptimeMs = now
+        triggerCount += 1
         resetTracking()
         onTrigger()
     }

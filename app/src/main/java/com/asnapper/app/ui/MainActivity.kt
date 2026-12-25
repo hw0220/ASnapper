@@ -308,6 +308,11 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             appendLine("Xposed API：${bridgeInfo.apiVersion}")
             appendLine("模块运行代数：第 ${bridgeInfo.generation} 代")
             appendLine("截屏通道：${bridgeInfo.lastRoute}")
+            appendLine("底角监听钩子：${if (bridgeInfo.pointerHookInstalled) "已挂载 ✓" else "未挂载"}")
+            if (bridgeInfo.colorOsBypassHookCount > 0) {
+                appendLine("ColorOS 冷启穿透：已挂载 ${bridgeInfo.colorOsBypassHookCount} 项 ✓")
+            }
+            appendLine("底角触发统计：${bridgeInfo.cornerTriggerCount} 次（${bridgeInfo.lastWakeStatus}）")
             appendLine("当前目标：")
             append(targetsSummary)
         }

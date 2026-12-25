@@ -29,7 +29,11 @@ object LSPosedBridgeClient {
         val frameworkName: String,
         val frameworkVersion: String,
         val frameworkVersionCode: Long,
-        val lastRoute: String
+        val lastRoute: String,
+        val pointerHookInstalled: Boolean = false,
+        val colorOsBypassHookCount: Int = 0,
+        val cornerTriggerCount: Int = 0,
+        val lastWakeStatus: String = "旧版协议（建议热重载）"
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -78,13 +82,25 @@ object LSPosedBridgeClient {
             if (!handled) return null
             reply.readException()
             val protocolVersion = reply.readInt()
-            if (protocolVersion != ASnapperBridgeProtocol.PROTOCOL_VERSION) return null
+            if (protocolVersion < 2 || protocolVersion > ASnapperBridgeProtocol.PROTOCOL_VERSION) return null
             val apiVersion = reply.readInt()
             val generation = reply.readInt()
             val frameworkName = reply.readString().orEmpty()
             val frameworkVersion = reply.readString().orEmpty()
             val frameworkVersionCode = reply.readLong()
             val lastRoute = reply.readString().orEmpty()
+
+            var pointerHook = false
+            var colorOsHooks = 0
+            var cornerTriggers = 0
+            var wakeStatus = "旧版协议（建议热重载）"
+            if (protocolVersion >= 3 && reply.dataAvail() > 0) {
+                pointerHook = reply.readInt() != 0
+                colorOsHooks = reply.readInt()
+                cornerTriggers = reply.readInt()
+                wakeStatus = reply.readString().orEmpty().ifEmpty { "待命" }
+            }
+
             BridgeInfo(
                 protocolVersion = protocolVersion,
                 apiVersion = apiVersion,
@@ -92,7 +108,11 @@ object LSPosedBridgeClient {
                 frameworkName = frameworkName,
                 frameworkVersion = frameworkVersion,
                 frameworkVersionCode = frameworkVersionCode,
-                lastRoute = lastRoute
+                lastRoute = lastRoute,
+                pointerHookInstalled = pointerHook,
+                colorOsBypassHookCount = colorOsHooks,
+                cornerTriggerCount = cornerTriggers,
+                lastWakeStatus = wakeStatus
             )
         } catch (_: Throwable) {
             null
@@ -115,6 +135,28 @@ object LSPosedBridgeClient {
             try {
                 data.writeInterfaceToken(ASnapperBridgeProtocol.BRIDGE_DESCRIPTOR)
                 data.writeInt(ASnapperBridgeProtocol.CMD_COLLAPSE_SHADE)
+                binder.transact(ASnapperBridgeProtocol.TRANSACTION_CODE, data, reply, 0)
+                reply.readException()
+            } catch (_: Throwable) {
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+    }
+
+    /**
+     * Notifies `system_server` that the ASnapper app received the corner-swipe wakeup, cancelling
+     * the trampoline Activity fallback timer.
+     */
+    fun ackCornerSwipeAsync() {
+        ioExecutor.execute {
+            val binder = getWindowServiceBinder() ?: return@execute
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ASnapperBridgeProtocol.BRIDGE_DESCRIPTOR)
+                data.writeInt(ASnapperBridgeProtocol.CMD_ACK_CORNER_SWIPE)
                 binder.transact(ASnapperBridgeProtocol.TRANSACTION_CODE, data, reply, 0)
                 reply.readException()
             } catch (_: Throwable) {

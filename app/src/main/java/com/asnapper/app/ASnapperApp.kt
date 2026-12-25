@@ -32,6 +32,7 @@ class ASnapperApp : Application() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isCapturing = false
+    private var lastCornerTriggerUptimeMs = 0L
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
@@ -92,8 +93,8 @@ class ASnapperApp : Application() {
     }
 
     /**
-     * Persists corner-swipe gesture settings to LSPosed RemotePreferences (for immediate post-boot
-     * activation inside system_server) and pushes them directly over the live Binder bridge.
+     * Persists corner-swipe gesture settings to LSPosed RemotePreferences + RemoteFile (for
+     * immediate post-boot activation inside system_server) and pushes them over the Binder bridge.
      */
     fun syncCornerGestureConfig() {
         val enabled = prefs.cornerSwipeEnabled
@@ -112,6 +113,17 @@ class ASnapperApp : Application() {
             ASnapperForegroundService.start(this)
             ASnapperForegroundService.updateNotification(this)
         }
+    }
+
+    /**
+     * Deduplicated entry point for corner-swipe triggers arriving via either
+     * [ASnapperForegroundService] or [com.asnapper.app.service.CornerCaptureActivity].
+     */
+    fun triggerCornerSwipeCapture(extraDelayMs: Long = 0L) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastCornerTriggerUptimeMs < 900L) return
+        lastCornerTriggerUptimeMs = now
+        triggerScreenshot(extraDelayMs = extraDelayMs)
     }
 
     fun triggerScreenshot(extraDelayMs: Long = 0L) {
