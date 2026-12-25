@@ -77,31 +77,81 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         }
     }
 
+    private var selectedTabId: Int = R.id.nav_home
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         app = ASnapperApp.from(this)
 
-        // Edge-to-edge WindowInsets adaptation for Android 15 / ColorOS 15 (OnePlus 13 2K) & One UI
-        val basePadH = (16 * resources.displayMetrics.density).toInt()
-        val basePadTop = (14 * resources.displayMetrics.density).toInt()
-        val basePadBottom = (28 * resources.displayMetrics.density).toInt()
-        ViewCompat.setOnApplyWindowInsetsListener(binding.mainScroll) { _, insets ->
+        val density = resources.displayMetrics.density
+        val padH = (16 * density).toInt()
+        val headerPadTop = (14 * density).toInt()
+        val headerPadBottom = (10 * density).toInt()
+        val contentPadTop = (4 * density).toInt()
+        val contentPadBottom = (20 * density).toInt()
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainRoot) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            binding.mainContent.setPadding(
-                basePadH + bars.left,
-                basePadTop + bars.top,
-                basePadH + bars.right,
-                basePadBottom + bars.bottom
+            binding.topHeader.setPadding(
+                padH + bars.left,
+                headerPadTop + bars.top,
+                padH + bars.right,
+                headerPadBottom
             )
+            binding.mainContent.setPadding(
+                padH + bars.left,
+                contentPadTop,
+                padH + bars.right,
+                contentPadBottom
+            )
+            binding.bottomNav.setPadding(bars.left, 0, bars.right, bars.bottom)
             insets
         }
 
+        setupBottomNavigation(savedInstanceState)
         setupPermissionsClicks()
         setupSettingsUi()
         setupQuickActions()
         setupHistoryList()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_SELECTED_TAB, selectedTabId)
+    }
+
+    private fun setupBottomNavigation(savedInstanceState: Bundle?) {
+        selectedTabId = savedInstanceState?.getInt(STATE_SELECTED_TAB, R.id.nav_home) ?: R.id.nav_home
+        binding.bottomNav.setOnItemSelectedListener { item ->
+            switchTab(item.itemId)
+            true
+        }
+        binding.bottomNav.setOnItemReselectedListener {
+            binding.mainScroll.smoothScrollTo(0, 0)
+        }
+        binding.tvTopLspBadge.setOnClickListener {
+            handleLspModuleStatusClick()
+        }
+        binding.bottomNav.selectedItemId = selectedTabId
+        switchTab(selectedTabId)
+    }
+
+    private fun switchTab(tabId: Int) {
+        selectedTabId = tabId
+        binding.pageHome.visibility = if (tabId == R.id.nav_home) View.VISIBLE else View.GONE
+        binding.pageGesture.visibility = if (tabId == R.id.nav_gesture) View.VISIBLE else View.GONE
+        binding.pageCapture.visibility = if (tabId == R.id.nav_capture) View.VISIBLE else View.GONE
+        binding.pageHistory.visibility = if (tabId == R.id.nav_history) View.VISIBLE else View.GONE
+
+        binding.tvHeaderSubtitle.text = when (tabId) {
+            R.id.nav_gesture -> "手势 · 悬浮手势条外观与交互"
+            R.id.nav_capture -> "截屏 · 截屏策略、延时与触发"
+            R.id.nav_history -> "记录 · 临时截图历史（最近 30 张）"
+            else -> "概览 · 权限状态与快捷截屏"
+        }
+        binding.mainScroll.scrollTo(0, 0)
     }
 
     override fun onStart() {
@@ -331,30 +381,35 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         stylePermBadge(binding.btnNotificationPerm, notifOk)
         stylePermBadge(binding.btnBatteryPerm, batteryOk)
 
-        // Style LSPosed API 102 badge & dynamic subtitle
+        // Style LSPosed API 102 badge & dynamic subtitle (both Overview card and fixed Top Header pill)
         when {
             lspOk && hasStaleTarget -> {
                 styleCustomBadge(binding.btnLspModuleStatus, "热重载", R.color.primary, R.color.primary_soft)
+                styleCustomBadge(binding.tvTopLspBadge, "可热重载", R.color.primary, R.color.primary_soft)
                 binding.tvLspModuleSubtitle.text =
                     "${bridgeInfo!!.frameworkName} · API ${bridgeInfo.apiVersion} · 检测到新版本，点击可热重载"
             }
             lspOk -> {
                 stylePermBadge(binding.btnLspModuleStatus, true, grantedText = "已激活 ✓")
+                stylePermBadge(binding.tvTopLspBadge, true, grantedText = "API ${bridgeInfo!!.apiVersion} ✓")
                 binding.tvLspModuleSubtitle.text =
-                    "${bridgeInfo!!.frameworkName} ${bridgeInfo.frameworkVersion} · API ${bridgeInfo.apiVersion} · 第 ${bridgeInfo.generation} 代运行中"
+                    "${bridgeInfo.frameworkName} ${bridgeInfo.frameworkVersion} · API ${bridgeInfo.apiVersion} · 第 ${bridgeInfo.generation} 代运行中"
             }
             xposedService != null && !LSPosedServiceManager.isSystemInScope() -> {
                 styleCustomBadge(binding.btnLspModuleStatus, "申请作用域", R.color.status_warn, R.color.status_warn_bg)
+                styleCustomBadge(binding.tvTopLspBadge, "待授权", R.color.status_warn, R.color.status_warn_bg)
                 binding.tvLspModuleSubtitle.text =
                     "${xposedService.frameworkName} (API ${xposedService.apiVersion}) 已连接，点击申请 system 作用域"
             }
             xposedService != null -> {
                 styleCustomBadge(binding.btnLspModuleStatus, "待重启", R.color.status_warn, R.color.status_warn_bg)
+                styleCustomBadge(binding.tvTopLspBadge, "待重启", R.color.status_warn, R.color.status_warn_bg)
                 binding.tvLspModuleSubtitle.text =
                     "${xposedService.frameworkName} (API ${xposedService.apiVersion}) 已勾选 system，重启设备生效"
             }
             else -> {
                 styleCustomBadge(binding.btnLspModuleStatus, "未激活", R.color.status_warn, R.color.status_warn_bg)
+                styleCustomBadge(binding.tvTopLspBadge, "未激活", R.color.status_warn, R.color.status_warn_bg)
                 binding.tvLspModuleSubtitle.text =
                     "免无障碍系统级截屏，请在 LSPosed (API 102+) 启用并勾选 system 作用域"
             }
@@ -647,6 +702,11 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
     private fun refreshHistory() {
         val list = app.historyRepo.listHistory()
         historyAdapter.submitList(list)
+        binding.tvHistoryTitle.text = if (list.isEmpty()) {
+            "临时截图记录（点击可操作）"
+        } else {
+            "临时截图记录（${list.size} 张）"
+        }
         binding.tvEmptyHistory.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         binding.rvHistory.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -690,5 +750,9 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
                 }
             }
             .show()
+    }
+
+    companion object {
+        private const val STATE_SELECTED_TAB = "selected_tab"
     }
 }

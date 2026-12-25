@@ -13,4 +13,6 @@
     <color name="danger">#EF4444</color>
     <color name="editor_bg">#111827</color>
     <color name="editor_panel">#1F2937</color>
+    <color name="nav_surface">#FFFFFF</color>
+    <color name="nav_divider">#E2E8F0</color>
 </resources>

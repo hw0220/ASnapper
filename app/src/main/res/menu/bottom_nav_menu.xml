@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home"
+        android:title="概览" />
+    <item
+        android:id="@+id/nav_gesture"
+        android:icon="@drawable/ic_nav_gesture"
+        android:title="手势" />
+    <item
+        android:id="@+id/nav_capture"
+        android:icon="@drawable/ic_nav_capture"
+        android:title="截屏" />
+    <item
+        android:id="@+id/nav_history"
+        android:icon="@drawable/ic_nav_history"
+        android:title="记录" />
+</menu>
