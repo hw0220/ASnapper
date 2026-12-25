@@ -1,21 +1,26 @@
-# PinSnap（贴图截屏）
+# PinSnap（贴图截屏 · LSPosed API 102 版）
 
-一款轻量、高效的原生 Android（Kotlin）截屏与悬浮贴图工具——把桌面端 **Snipaste / PixPin** 的「秒截 + 常驻贴图 + 标注 + 离线提字」体验带到手机上，已深度适配 **Samsung One UI（S26+）** 与 **OPPO / 一加 ColorOS 15（一加 13 2K）**。
+一款基于 **Modern Xposed API（libxposed API 102）** 的轻量、高效原生 Android（Kotlin）系统级截屏与悬浮贴图工具——把桌面端 **Snipaste / PixPin** 的「秒截 + 常驻贴图 + 标注 + 离线提字」体验带到手机上，已深度适配 **Samsung One UI** 与 **OPPO / 一加 ColorOS**。
 
-> 📦 直接下载最新安装包：前往右侧 **[Releases](https://github.com/kingxin25/PinSnap/releases)** 下载 `PinSnap-v1.6.0.apk`。
+> 本版本已完全移除无障碍服务（`AccessibilityService`），改为通过 **LSPosed（libxposed API 102）** 注入 `system`（`system_server`）实现系统级免弹窗截屏、受保护页面（`FLAG_SECURE`）截屏、收起下拉通知栏与 **API 102 热重载**。
 
 ---
 
 ## 核心功能
 
-### 1. 免弹窗多方式截屏
+### 1. LSPosed API 102 系统级免无障碍截屏
+- **现代 libxposed API 102 架构**：
+  - 使用 `io.github.libxposed:api:102.0.0` + `io.github.libxposed:service:102.0.0`，遵循 `META-INF/xposed/` 规范（`module.prop`、`java_init.list`、`scope.list`）。
+  - 静态作用域仅需 `system`（`system_server`），非目标进程自动调用 `detach()` 零开销退出。
+  - 完整实现 **API 102 Hot Reload**（`autoHotReload=true`、`onHotReloading` / `onHotReloaded`、`HookHandle.replaceHook`），首次重启生效后，后续更新模块支持无感热重载无需重启手机。
+- **免弹窗 + 绕过 `FLAG_SECURE`**：
+  - 通过 `WindowManagerService` UID 鉴权 Binder 桥接直接调用系统级 `ScreenCapture` / `SurfaceControl`（兼容 Android 11–16+），通过 `HardwareBuffer` / `SharedMemory` 零磁盘拷贝回传画面，可自由开关是否允许截取受保护/隐私页面（`FLAG_SECURE`）。
 - **自由悬浮手势条**：
   - 长按可自由拖到屏幕**任意位置**，横竖屏（含全屏横屏游戏）自动保持相对位置不跑偏；
   - 支持 **点击 / 滑动 / 点击和滑动** 三种独立触发模式；
   - 支持自定义 **颜色（9 色）、长度、粗细、显示透明度、闲置透明度（最高 100% 隐身）与变透明时间（1–60 秒）**；
   - 闲置自动淡化，**仅在手势条附近触碰或滑动时唤醒**，日常刷屏零干扰。
-- **快捷磁贴 & 摇一摇 & 延时截屏**：支持下拉快捷开关磁贴、摇一摇截屏、即时/3秒/5秒延时截屏、相册选图贴图。
-- **免系统录屏弹窗**：基于 Android 11+ 无障碍 `takeScreenshot()` API，授权一次即可无弹窗秒截。
+- **快捷磁贴 & 摇一摇 & 延时截屏**：支持下拉快捷开关磁贴（点击自动由 `system_server` 收起通知栏）、摇一摇截屏、即时/3秒/5秒延时截屏、相册选图贴图。
 
 ### 2. 区域框选截屏
 - 截屏后自由框选局部区域，支持拖动四角/边微调、实时像素尺寸显示，一键「贴图」「编辑」「提字」「分享」或「全屏」。
@@ -38,14 +43,23 @@
 
 ### 5. 临时历史记录 & 开机自启
 - 默认不自动写入系统相册（剪贴板优先，不污染相册），保留最近 30 张临时记录。
-- 支持开机自启广播监听，首页内置 **三星 One UI「受限设置」** 与 **OPPO / 一加 ColorOS「自启动管理 / 耗电管理」** 一键直达引导。
+- 支持开机自启广播监听，首页内置 **OPPO / 一加 ColorOS「自启动管理 / 耗电管理」** 一键直达引导与电池优化豁免。
+
+---
+
+## 模块使用要求
+
+1. 已安装支持 **libxposed API 102** 的框架（如最新版 LSPosed / Vector 2.2+）。
+2. 在框架管理器中启用 **PinSnap**，确认作用域勾选 **系统框架（`system`）**。
+3. 首次启用重启一次设备；后续模块升级支持 **API 102 热重载**（也可在首页点击模块状态手动触发）。
 
 ---
 
 ## 环境与编译
 
 - **最低支持**：Android 11（API 30+）
-- **编译环境**：JDK 17 + Android SDK 35 + Gradle 8.9（Kotlin 2.0.21 + AGP 8.7.3）
+- **Xposed API**：`io.github.libxposed:api:102.0.0` / `io.github.libxposed:service:102.0.0`
+- **编译环境**：JDK 17+ + Android SDK 35 + Gradle 8.8+（Kotlin 2.0.21 + AGP 8.7.3）
 
 ```bash
 # 编译 Debug APK

@@ -17,7 +17,8 @@ import com.pinsnap.app.data.HistoryRepository
 import com.pinsnap.app.gesture.EdgeGestureManager
 import com.pinsnap.app.pin.FloatingPinManager
 import com.pinsnap.app.service.PinSnapForegroundService
-import com.pinsnap.app.service.ScreenshotAccessibilityService
+import com.pinsnap.app.xposed.LSPosedBridgeClient
+import com.pinsnap.app.xposed.LSPosedServiceManager
 
 class PinSnapApp : Application() {
 
@@ -49,6 +50,7 @@ class PinSnapApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        LSPosedServiceManager.init()
         prefs = AppPrefs(this)
         historyRepo = HistoryRepository(this)
         pinManager = FloatingPinManager(this)
@@ -81,7 +83,13 @@ class PinSnapApp : Application() {
 
     fun hasOverlayPermission(): Boolean = Settings.canDrawOverlays(this)
 
-    fun isAccessibilityReady(): Boolean = ScreenshotAccessibilityService.instance != null
+    fun getLSPosedBridgeInfo(): LSPosedBridgeClient.BridgeInfo? = LSPosedBridgeClient.ping()
+
+    fun isLSPosedReady(): Boolean = LSPosedBridgeClient.isBridgeActive()
+
+    fun dismissNotificationShade() {
+        LSPosedBridgeClient.dismissNotificationShadeAsync()
+    }
 
     fun syncOverlayServices() {
         if (!hasOverlayPermission()) {
@@ -106,9 +114,12 @@ class PinSnapApp : Application() {
             Toast.makeText(this, "请先开启「悬浮窗权限」", Toast.LENGTH_SHORT).show()
             return
         }
-        val service = ScreenshotAccessibilityService.instance
-        if (service == null) {
-            Toast.makeText(this, "请先开启「无障碍 - 贴图截屏服务」", Toast.LENGTH_LONG).show()
+        if (!isLSPosedReady()) {
+            Toast.makeText(
+                this,
+                "请先在 LSPosed (API 102+) 中启用本模块，勾选「系统框架 (system)」并重启一次",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
 
@@ -128,7 +139,9 @@ class PinSnapApp : Application() {
 
             // Wait 120ms for window compositor to hide our overlays cleanly
             mainHandler.postDelayed({
-                service.captureFullScreen(
+                LSPosedBridgeClient.captureFullScreen(
+                    displayId = Display.DEFAULT_DISPLAY,
+                    captureSecureLayers = prefs.captureSecureLayers,
                     onSuccess = { bitmap ->
                         if (hadEdge) edgeGestureManager.setTemporaryHidden(false)
                         if (hidePins) pinManager.setAllTemporaryHidden(false)

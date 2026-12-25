@@ -33,8 +33,12 @@ import com.pinsnap.app.data.HistoryItem
 import com.pinsnap.app.databinding.ActivityMainBinding
 import com.pinsnap.app.editor.ImageEditorActivity
 import com.pinsnap.app.ocr.OcrResultActivity
+import com.pinsnap.app.xposed.LSPosedBridgeClient
+import com.pinsnap.app.xposed.LSPosedServiceManager
+import io.github.libxposed.service.HotReloadResult
+import io.github.libxposed.service.XposedService
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateListener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var app: PinSnapApp
@@ -100,6 +104,24 @@ class MainActivity : AppCompatActivity() {
         setupHistoryList()
     }
 
+    override fun onStart() {
+        super.onStart()
+        LSPosedServiceManager.addListener(this, notifyImmediately = false)
+    }
+
+    override fun onStop() {
+        LSPosedServiceManager.removeListener(this)
+        super.onStop()
+    }
+
+    override fun onServiceStateChanged(service: XposedService?) {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                refreshPermissionUi()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         app.historyRepo.addChangeListener(historyListener)
@@ -115,8 +137,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupQuickActions() {
         binding.btnCaptureNow.setOnClickListener {
-            if (!app.hasOverlayPermission() || !app.isAccessibilityReady()) {
-                Toast.makeText(this, "请先开启上方的「悬浮窗」和「无障碍」两项权限", Toast.LENGTH_SHORT).show()
+            if (!app.hasOverlayPermission() || !app.isLSPosedReady()) {
+                Toast.makeText(this, "请先开启「悬浮窗权限」并在 LSPosed (API 102) 中激活模块", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             moveTaskToBack(true)
@@ -161,8 +183,8 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
-        binding.btnAccessibilityPerm.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        binding.btnLspModuleStatus.setOnClickListener {
+            handleLspModuleStatusClick()
         }
 
         binding.btnNotificationPerm.setOnClickListener {
@@ -206,9 +228,112 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleLspModuleStatusClick() {
+        val bridgeInfo = app.getLSPosedBridgeInfo()
+        val xposedService = LSPosedServiceManager.service
+
+        if (bridgeInfo != null) {
+            showLspActiveDialog(bridgeInfo, xposedService)
+            return
+        }
+
+        if (xposedService != null && !LSPosedServiceManager.isSystemInScope()) {
+            val requested = LSPosedServiceManager.requestSystemScope(object : XposedService.OnScopeEventListener {
+                override fun onScopeRequestApproved(approved: List<String>) {
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "已授权 system 作用域，请重启一次设备使系统钩子生效", Toast.LENGTH_LONG).show()
+                        refreshPermissionUi()
+                    }
+                }
+
+                override fun onScopeRequestFailed(message: String) {
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "作用域申请失败：$message", Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+            if (requested) return
+        }
+
+        val guideMsg = if (xposedService != null) {
+            "检测到 ${xposedService.frameworkName} (API ${xposedService.apiVersion}) 服务已连接，但 system_server 尚未加载本模块。\n\n" +
+                "请确认已勾选「系统框架 (system)」作用域，并重启一次设备即可生效。\n" +
+                "首次重启生效后，后续更新本模块将支持 API 102 热重载，无需再次重启。"
+        } else {
+            "本版本为 LSPosed (libxposed API 102) 模块，无需开启无障碍服务：\n\n" +
+                "1. 在支持 libxposed API 102 的 LSPosed 框架中启用 PinSnap；\n" +
+                "2. 确保作用域已勾选「系统框架 (system)」；\n" +
+                "3. 重启一次设备即可开启系统级免弹窗截屏与受保护页面截屏。"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("LSPosed (API 102) 激活说明")
+            .setMessage(guideMsg)
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun showLspActiveDialog(
+        bridgeInfo: LSPosedBridgeClient.BridgeInfo,
+        xposedService: XposedService?
+    ) {
+        val targets = LSPosedServiceManager.getRunningTargets()
+        val targetsSummary = if (targets.isEmpty()) {
+            "system_server (已响应 Binder 桥接)"
+        } else {
+            targets.joinToString("\n") { "• ${it.processName} (pid=${it.pid}, 状态=${it.state})" }
+        }
+        val msg = buildString {
+            appendLine("框架：${bridgeInfo.frameworkName} ${bridgeInfo.frameworkVersion} (${bridgeInfo.frameworkVersionCode})")
+            appendLine("Xposed API：${bridgeInfo.apiVersion}")
+            appendLine("模块运行代数：第 ${bridgeInfo.generation} 代")
+            appendLine("截屏通道：${bridgeInfo.lastRoute}")
+            appendLine("当前目标：")
+            append(targetsSummary)
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("LSPosed (API 102) 已激活")
+            .setMessage(msg)
+            .setPositiveButton("确定", null)
+
+        if (xposedService != null && xposedService.apiVersion >= XposedService.API_102 && targets.isNotEmpty()) {
+            builder.setNeutralButton("触发热重载 (API 102)") { _, _ ->
+                triggerHotReload()
+            }
+        }
+        builder.show()
+    }
+
+    private fun triggerHotReload() {
+        LSPosedServiceManager.hotReloadTargets(
+            onResult = { target, result ->
+                runOnUiThread {
+                    val statusText = when (result.status) {
+                        HotReloadResult.Status.SUCCEEDED -> "热重载成功"
+                        HotReloadResult.Status.FAILED -> "热重载失败${result.message?.let { "：$it" } ?: ""}"
+                        HotReloadResult.Status.UNSUPPORTED -> "当前目标不支持热重载"
+                        HotReloadResult.Status.IN_PROGRESS -> "正在热重载中"
+                        HotReloadResult.Status.PROCESS_DIED -> "目标进程已退出"
+                    }
+                    Toast.makeText(this, "${target.processName}：$statusText", Toast.LENGTH_LONG).show()
+                    refreshPermissionUi()
+                }
+            },
+            onUnavailable = { reason ->
+                runOnUiThread {
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
     private fun refreshPermissionUi() {
         val overlayOk = app.hasOverlayPermission()
-        val a11yOk = app.isAccessibilityReady()
+        val bridgeInfo = app.getLSPosedBridgeInfo()
+        val xposedService = LSPosedServiceManager.service
+        val lspOk = bridgeInfo != null
+        val hasStaleTarget = LSPosedServiceManager.hasStaleTarget()
+
         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
@@ -219,44 +344,71 @@ class MainActivity : AppCompatActivity() {
         val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
 
         stylePermBadge(binding.btnOverlayPerm, overlayOk)
-        stylePermBadge(binding.btnAccessibilityPerm, a11yOk)
         stylePermBadge(binding.btnNotificationPerm, notifOk)
         stylePermBadge(binding.btnBatteryPerm, batteryOk)
 
-        // Style OEM auto-start shortcut button
-        val density = resources.displayMetrics.density
-        binding.btnAutoStartPerm.setTextColor(ContextCompat.getColor(this, R.color.primary))
-        binding.btnAutoStartPerm.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 16f * density
-            setColor(ContextCompat.getColor(this@MainActivity, R.color.primary_soft))
+        // Style LSPosed API 102 badge & dynamic subtitle
+        when {
+            lspOk && hasStaleTarget -> {
+                styleCustomBadge(binding.btnLspModuleStatus, "热重载", R.color.primary, R.color.primary_soft)
+                binding.tvLspModuleSubtitle.text =
+                    "${bridgeInfo!!.frameworkName} · API ${bridgeInfo.apiVersion} · 检测到新版本，点击可热重载"
+            }
+            lspOk -> {
+                stylePermBadge(binding.btnLspModuleStatus, true, grantedText = "已激活 ✓")
+                binding.tvLspModuleSubtitle.text =
+                    "${bridgeInfo!!.frameworkName} ${bridgeInfo.frameworkVersion} · API ${bridgeInfo.apiVersion} · 第 ${bridgeInfo.generation} 代运行中"
+            }
+            xposedService != null && !LSPosedServiceManager.isSystemInScope() -> {
+                styleCustomBadge(binding.btnLspModuleStatus, "申请作用域", R.color.status_warn, R.color.status_warn_bg)
+                binding.tvLspModuleSubtitle.text =
+                    "${xposedService.frameworkName} (API ${xposedService.apiVersion}) 已连接，点击申请 system 作用域"
+            }
+            xposedService != null -> {
+                styleCustomBadge(binding.btnLspModuleStatus, "待重启", R.color.status_warn, R.color.status_warn_bg)
+                binding.tvLspModuleSubtitle.text =
+                    "${xposedService.frameworkName} (API ${xposedService.apiVersion}) 已勾选 system，重启设备生效"
+            }
+            else -> {
+                styleCustomBadge(binding.btnLspModuleStatus, "未激活", R.color.status_warn, R.color.status_warn_bg)
+                binding.tvLspModuleSubtitle.text =
+                    "免无障碍系统级截屏，请在 LSPosed (API 102+) 启用并勾选 system 作用域"
+            }
         }
+
+        // Style OEM auto-start shortcut button
+        styleCustomBadge(binding.btnAutoStartPerm, "去设置", R.color.primary, R.color.primary_soft)
 
         if (OemAutoStartHelper.isOppoOrOnePlus()) {
             binding.tvOemTipText.text =
-                "一加 / OPPO (ColorOS) 重启自启必看：① 点击上方第 5 项开启「允许自启动」，并在应用信息 → 耗电管理中开启「允许后台活动 / 允许完全后台行为」；② 若开启无障碍提示「受限设置」，点下方打开应用信息 → 右上角「⋮」→ 允许受限设置。"
+                "一加 / OPPO (ColorOS) 重启自启提示：请点击上方第 5 项开启「允许自启动」，并在应用信息 → 耗电管理中开启「允许完全后台行为」；LSPosed 模块首次勾选 system 后需重启一次，后续更新支持 API 102 热重载。"
             binding.samsungTipBox.visibility = View.VISIBLE
-        } else if (OemAutoStartHelper.isSamsung()) {
+        } else if (!lspOk) {
             binding.tvOemTipText.text =
-                "三星手机提示：如果开启无障碍时显示「受限设置」，请点下方打开应用信息 → 点右上角「⋮」→ 选择「允许受限设置」，再回来开启无障碍即可。"
-            binding.samsungTipBox.visibility = if (a11yOk) View.GONE else View.VISIBLE
+                "LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 PinSnap，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
+            binding.samsungTipBox.visibility = View.VISIBLE
         } else {
-            binding.samsungTipBox.visibility = if (a11yOk) View.GONE else View.VISIBLE
+            binding.samsungTipBox.visibility = View.GONE
         }
     }
 
-    private fun stylePermBadge(tv: TextView, granted: Boolean) {
-        val density = resources.displayMetrics.density
-        tv.text = if (granted) "已开启 ✓" else "去开启"
-        tv.setTextColor(
-            ContextCompat.getColor(this, if (granted) R.color.status_ok else R.color.status_warn)
+    private fun stylePermBadge(tv: TextView, granted: Boolean, grantedText: String = "已开启 ✓") {
+        styleCustomBadge(
+            tv,
+            if (granted) grantedText else "去开启",
+            if (granted) R.color.status_ok else R.color.status_warn,
+            if (granted) R.color.status_ok_bg else R.color.status_warn_bg
         )
+    }
+
+    private fun styleCustomBadge(tv: TextView, text: String, textColorRes: Int, bgColorRes: Int) {
+        val density = resources.displayMetrics.density
+        tv.text = text
+        tv.setTextColor(ContextCompat.getColor(this, textColorRes))
         tv.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 16f * density
-            setColor(
-                ContextCompat.getColor(this@MainActivity, if (granted) R.color.status_ok_bg else R.color.status_warn_bg)
-            )
+            setColor(ContextCompat.getColor(this@MainActivity, bgColorRes))
         }
     }
 
@@ -317,6 +469,11 @@ class MainActivity : AppCompatActivity() {
         binding.switchAreaCrop.isChecked = prefs.areaCropEnabled
         binding.switchAreaCrop.setOnCheckedChangeListener { _, checked ->
             prefs.areaCropEnabled = checked
+        }
+
+        binding.switchCaptureSecure.isChecked = prefs.captureSecureLayers
+        binding.switchCaptureSecure.setOnCheckedChangeListener { _, checked ->
+            prefs.captureSecureLayers = checked
         }
 
         binding.switchShake.isChecked = prefs.shakeToCapture

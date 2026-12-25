@@ -12,7 +12,7 @@ class PinSnapTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
-            state = if (PinSnapApp.from(this@PinSnapTileService).isAccessibilityReady()) {
+            state = if (PinSnapApp.from(this@PinSnapTileService).isLSPosedReady()) {
                 Tile.STATE_ACTIVE
             } else {
                 Tile.STATE_INACTIVE
@@ -23,7 +23,8 @@ class PinSnapTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        ScreenshotAccessibilityService.instance?.dismissNotificationShade()
-        PinSnapApp.from(this).triggerScreenshot(extraDelayMs = 420L)
+        val app = PinSnapApp.from(this)
+        app.dismissNotificationShade()
+        app.triggerScreenshot(extraDelayMs = 420L)
     }
 }

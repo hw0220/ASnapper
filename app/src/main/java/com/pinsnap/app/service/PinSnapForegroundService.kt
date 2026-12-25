@@ -35,7 +35,7 @@ class PinSnapForegroundService : Service(), SensorEventListener {
         val app = PinSnapApp.from(this)
         when (intent?.action) {
             ACTION_CAPTURE -> {
-                ScreenshotAccessibilityService.instance?.dismissNotificationShade()
+                app.dismissNotificationShade()
                 app.triggerScreenshot(extraDelayMs = 380L)
             }
             ACTION_UNLOCK_ALL -> {

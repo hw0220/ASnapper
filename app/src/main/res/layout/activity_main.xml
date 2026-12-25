@@ -43,7 +43,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="手势秒截 · 悬浮贴图 · 自由缩放 · 标注与离线提字"
+                    android:text="LSPosed API 102 · 免无障碍秒截 · 悬浮贴图 · 标注与离线提字"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp" />
             </LinearLayout>
@@ -89,7 +89,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="权限状态（首次使用需开启）"
+                android:text="权限与模块状态（首次使用需配置）"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -135,7 +135,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Accessibility permission -->
+            <!-- LSPosed API 102 module status -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -152,26 +152,27 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="2. 无障碍截屏服务"
+                        android:text="2. LSPosed 模块（API 102）"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/tvLspModuleSubtitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="实现免弹窗秒截屏（已安装的应用 → 贴图截屏服务）"
+                        android:text="免无障碍系统级截屏，需在 LSPosed 中启用并勾选 system 作用域"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/btnAccessibilityPerm"
+                    android:id="@+id/btnLspModuleStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="6dp"
-                    android:text="去开启"
+                    android:text="未激活"
                     android:textSize="12.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -300,7 +301,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- OEM Restricted Settings & Boot Tip -->
+            <!-- OEM Boot & LSPosed Tip -->
             <LinearLayout
                 android:id="@+id/samsungTipBox"
                 android:layout_width="match_parent"
@@ -314,7 +315,7 @@
                     android:id="@+id/tvOemTipText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="OPPO/一加/三星提示：如开启无障碍显示「受限设置」，请点下方打开应用信息 → 右上角「⋮」→「允许受限设置」；OPPO/一加请在应用信息 → 耗电管理中开启「允许自启动」和「允许完全后台行为」。"
+                    android:text="LSPosed (API 102) 提示：请在支持 libxposed API 102 的框架中启用 PinSnap，勾选「系统框架 (system)」作用域并重启一次；后续更新模块支持 API 102 热重载，无需再次重启。"
                     android:textColor="@color/primary_dark"
                     android:textSize="12sp" />
 
@@ -637,6 +638,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="截屏后先框选局部区域再贴图"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchCaptureSecure"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="允许截取受保护 / 隐私页面（绕过 FLAG_SECURE）"
                 android:textColor="@color/text_primary"
                 android:textSize="14sp" />
 

@@ -97,6 +97,11 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_HIDE_PINS_CAPTURE, false)
         set(value) = sp.edit().putBoolean(KEY_HIDE_PINS_CAPTURE, value).apply()
 
+    /** Allow capturing FLAG_SECURE protected windows via LSPosed system_server hook. Default true. */
+    var captureSecureLayers: Boolean
+        get() = sp.getBoolean(KEY_CAPTURE_SECURE_LAYERS, true)
+        set(value) = sp.edit().putBoolean(KEY_CAPTURE_SECURE_LAYERS, value).apply()
+
     companion object {
         const val TRIGGER_BOTH = 0
         const val TRIGGER_TAP = 1
@@ -120,5 +125,6 @@ class AppPrefs(context: Context) {
         private const val KEY_CAPTURE_DELAY = "capture_delay"
         private const val KEY_SHAKE_CAPTURE = "shake_capture"
         private const val KEY_HIDE_PINS_CAPTURE = "hide_pins_capture"
+        private const val KEY_CAPTURE_SECURE_LAYERS = "capture_secure_layers"
     }
 }

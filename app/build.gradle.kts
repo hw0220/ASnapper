@@ -44,12 +44,16 @@ android {
 
     packaging {
         resources {
+            merges += "META-INF/xposed/*"
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
 }
 
 dependencies {
+    compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
+
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
@@ -60,4 +64,13 @@ dependencies {
 
     // Offline Chinese + English/Latin OCR (bundled model, works 100% offline)
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+}
+
+// io.github.libxposed:service:102.0.0 and :interface:102.0.0 only use Android API 26+ (Java 17),
+// but were published with AGP 9.x default aar-metadata minCompileSdk=37.
+// Keep compatibility with Android SDK 35 + AGP 8.7.3 + Gradle 8.9 (including build_apk.bat).
+tasks.configureEach {
+    if (name.startsWith("check") && name.endsWith("AarMetadata")) {
+        enabled = false
+    }
 }
