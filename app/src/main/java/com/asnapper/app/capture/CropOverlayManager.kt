@@ -55,11 +55,16 @@ class CropOverlayManager(private val context: Context) {
             elevation = 10 * density
         }
 
+        var fullScreenBtn: TextView? = null
         lateinit var cropView: CropSelectionView
+        fun syncFullScreenButton() {
+            fullScreenBtn?.text = if (cropView.isFullScreenActive) "返回" else "全屏"
+        }
         cropView = CropSelectionView(
             context = context,
             screenshot = screenshot,
             onSelectionChanged = { rect ->
+                syncFullScreenButton()
                 repositionBar(actionBar, rect, root.width, root.height, density)
             },
             onDoubleTapInsideCancel = {
@@ -92,9 +97,11 @@ class CropOverlayManager(private val context: Context) {
             }
         }
 
-        actionBar.addView(makeActionButton("全屏") {
-            cropView.selectFullScreen()
-        })
+        val fsButton = makeActionButton("全屏") {
+            cropView.toggleFullScreen()
+        }
+        fullScreenBtn = fsButton
+        actionBar.addView(fsButton)
         actionBar.addView(makeActionButton("分享") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)

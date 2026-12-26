@@ -624,6 +624,21 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             refreshHistorySelectionUi()
         }
 
+        binding.btnShareSelectedHistory.setOnClickListener {
+            if (selectedHistoryPaths.isEmpty()) return@setOnClickListener
+            val toShare = currentHistoryItems
+                .filter { selectedHistoryPaths.contains(it.file.absolutePath) }
+                .map { it.file }
+            if (toShare.isEmpty()) return@setOnClickListener
+
+            val ok = app.historyRepo.shareHistoryItems(toShare)
+            if (ok) {
+                exitHistorySelectionMode()
+            } else {
+                Toast.makeText(this, "分享失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         binding.btnDeleteSelectedHistory.setOnClickListener {
             if (selectedHistoryPaths.isEmpty()) return@setOnClickListener
             val toDelete = currentHistoryItems
@@ -660,7 +675,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
 
     private fun updateHistoryLimitLabels(limit: Int) {
         binding.tvHistoryLimit.text = "保存上限：${limit} 张（最高 ${AppPrefs.MAX_HISTORY_MAX} 张）"
-        binding.tvHistorySubtitle.text = "保留最近 ${limit} 张临时记录，点击可操作，长按或点「选择」可批量删除"
+        binding.tvHistorySubtitle.text = "保留最近 ${limit} 张临时记录，点击可操作，长按或点「选择」可批量分享或删除"
         if (selectedTabId == R.id.nav_history) {
             updateHeaderSubtitle()
         }
@@ -701,8 +716,15 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         binding.tvSelectedCount.text = "已选 $selectedCount 张"
         val allSelected = hasItems && selectedCount >= currentHistoryItems.size
         binding.btnSelectAllHistory.text = if (allSelected) "全不选" else "全选"
-        binding.btnDeleteSelectedHistory.isEnabled = selectedCount > 0
-        binding.btnDeleteSelectedHistory.alpha = if (selectedCount > 0) 1.0f else 0.4f
+
+        val hasSelection = selectedCount > 0
+        binding.btnShareSelectedHistory.isEnabled = hasSelection
+        binding.btnShareSelectedHistory.alpha = if (hasSelection) 1.0f else 0.4f
+        binding.tvShareSelectedLabel.text = if (hasSelection) "分享所选 ($selectedCount)" else "分享所选"
+
+        binding.btnDeleteSelectedHistory.isEnabled = hasSelection
+        binding.btnDeleteSelectedHistory.alpha = if (hasSelection) 1.0f else 0.4f
+        binding.tvDeleteSelectedLabel.text = if (hasSelection) "删除所选 ($selectedCount)" else "删除所选"
 
         historyAdapter.updateSelection(historySelectionMode, selectedHistoryPaths)
     }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
@@ -170,6 +171,53 @@ class HistoryRepository(private val context: Context) {
             }
             context.startActivity(chooser)
         } catch (_: Exception) {
+        }
+    }
+
+    fun shareHistoryItems(files: List<File>): Boolean {
+        val validFiles = files.filter { it.exists() && it.isFile }
+        if (validFiles.isEmpty()) return false
+        return try {
+            // Auto-dock any expanded pins cleanly to the edge so they never block the share sheet.
+            com.asnapper.app.ASnapperApp.from(context).pinManager.dockAllPins()
+
+            val uris = ArrayList<Uri>(validFiles.size)
+            for (file in validFiles) {
+                uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+            }
+            if (uris.isEmpty()) return false
+
+            val intent = if (uris.size == 1) {
+                val uri = uris.first()
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("ASnapper", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                val clip = ClipData.newRawUri("ASnapper", uris.first()).apply {
+                    for (i in 1 until uris.size) {
+                        addItem(ClipData.Item(uris[i]))
+                    }
+                }
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "image/png"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    clipData = clip
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+
+            val title = if (uris.size == 1) "分享截图" else "分享 ${uris.size} 张截图"
+            val chooser = Intent.createChooser(intent, title).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

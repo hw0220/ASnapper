@@ -28,6 +28,11 @@ class CropSelectionView(
     val selectionRect = RectF()
     private var initialized = false
     private var doubleTapCanceled = false
+    private var rectBeforeFullScreen: RectF? = null
+    private var lastNonFullScreenRect: RectF? = null
+
+    val isFullScreenActive: Boolean
+        get() = rectBeforeFullScreen != null
 
     private val doubleTapDetector = GestureDetector(
         context,
@@ -94,27 +99,64 @@ class CropSelectionView(
     private val srcRect = Rect()
     private val dstRect = RectF()
 
+    private fun buildDefaultRect(w: Int, h: Int): RectF {
+        val boxW = w * 0.72f
+        val boxH = h * 0.44f
+        return RectF(
+            (w - boxW) / 2f,
+            (h - boxH) / 2f,
+            (w + boxW) / 2f,
+            (h + boxH) / 2f
+        )
+    }
+
+    private fun isFullScreenRect(rect: RectF = selectionRect): Boolean {
+        return width > 0 && height > 0 &&
+            rect.left <= 1f &&
+            rect.top <= 1f &&
+            rect.right >= width - 1f &&
+            rect.bottom >= height - 1f
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized && w > 0 && h > 0) {
             initialized = true
-            // Default centered 72% x 46% box so user can adjust or drag a brand new box immediately
-            val boxW = w * 0.72f
-            val boxH = h * 0.44f
-            selectionRect.set(
-                (w - boxW) / 2f,
-                (h - boxH) / 2f,
-                (w + boxW) / 2f,
-                (h + boxH) / 2f
-            )
+            // Default centered 72% x 44% box so user can adjust or drag a brand new box immediately
+            selectionRect.set(buildDefaultRect(w, h))
+            lastNonFullScreenRect = RectF(selectionRect)
             onSelectionChanged(selectionRect)
         }
     }
 
     fun selectFullScreen() {
+        if (width <= 0 || height <= 0) return
+        val previous = if (!isFullScreenRect()) {
+            RectF(selectionRect)
+        } else {
+            lastNonFullScreenRect?.let { RectF(it) } ?: buildDefaultRect(width, height)
+        }
+        rectBeforeFullScreen = previous
+        lastNonFullScreenRect = RectF(previous)
         selectionRect.set(0f, 0f, width.toFloat(), height.toFloat())
         invalidate()
         onSelectionChanged(selectionRect)
+    }
+
+    fun restoreFromFullScreen() {
+        val previous = rectBeforeFullScreen ?: return
+        rectBeforeFullScreen = null
+        selectionRect.set(previous)
+        invalidate()
+        onSelectionChanged(selectionRect)
+    }
+
+    fun toggleFullScreen() {
+        if (isFullScreenActive) {
+            restoreFromFullScreen()
+        } else {
+            selectFullScreen()
+        }
     }
 
     fun getCropRectInBitmap(): Rect {
@@ -261,6 +303,10 @@ class CropSelectionView(
                     }
                     DragMode.NONE -> Unit
                 }
+                if (!isFullScreenRect()) {
+                    rectBeforeFullScreen = null
+                    lastNonFullScreenRect = RectF(selectionRect)
+                }
                 invalidate()
                 onSelectionChanged(selectionRect)
                 return true
@@ -279,6 +325,10 @@ class CropSelectionView(
                     )
                 }
                 dragMode = DragMode.NONE
+                if (!isFullScreenRect()) {
+                    rectBeforeFullScreen = null
+                    lastNonFullScreenRect = RectF(selectionRect)
+                }
                 invalidate()
                 onSelectionChanged(selectionRect)
                 return true
