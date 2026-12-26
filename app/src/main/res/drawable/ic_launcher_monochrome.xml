@@ -4,14 +4,62 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Monochrome icon for Samsung One UI / Android 13+ Material You themed icons -->
+    <!-- Android 13+ Material You monochrome icon: viewfinder corners + tilted card + angled pushpin -->
+    <!-- Four rounded L-shaped viewfinder corner brackets (safe zone 25..83) -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M26,34 L26,28 C26,26.3 27.3,25 29,25 L35,25 L35,29 L30,29 L30,34 Z M26,74 L26,80 C26,81.7 27.3,83 29,83 L35,83 L35,79 L30,79 L30,74 Z M82,74 L82,80 C82,81.7 80.7,83 79,83 L73,83 L73,79 L78,79 L78,74 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M27,36 L27,30 C27,28.3 28.3,27 30,27 L36,27"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M35,35 L62,35 C61.2,37 61.2,39.2 62,41 L35,41 L35,63 L44.5,52.5 L53,61.5 L59.5,55.5 L68,64 L68,45.5 C70,46.2 71.5,46.2 73,45.5 L73,64 C73,66.8 70.8,69 68,69 L35,69 C32.2,69 30,66.8 30,64 L30,40 C30,37.2 32.2,35 35,35 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M72,27 L78,27 C79.7,27 81,28.3 81,30 L81,36"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M72,35 m-7.5,0 a7.5,7.5 0 1,1 15,0 a7.5,7.5 0 1,1 -15,0" />
+        android:fillColor="#00000000"
+        android:pathData="M27,72 L27,78 C27,79.7 28.3,81 30,81 L36,81"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M72,81 L78,81 C79.7,81 81,79.7 81,78 L81,72"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Tilted floating card outline -->
+    <group
+        android:pivotX="53"
+        android:pivotY="56"
+        android:rotation="-12">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M39,40 L63,40 C66.3,40 69,42.7 69,46 L69,66 C69,69.3 66.3,72 63,72 L39,72 C35.7,72 33,69.3 33,66 L33,46 C33,42.7 35.7,40 39,40 Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.8" />
+    </group>
+
+    <!-- Diagonal pushpin silhouette pinning the card -->
+    <group
+        android:pivotX="61"
+        android:pivotY="47"
+        android:rotation="42">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,32 C54,30.6 55.1,29.5 56.5,29.5 L65.5,29.5 C66.9,29.5 68,30.6 68,32 C68,33.4 66.9,34.5 65.5,34.5 L64.5,34.5 L65.5,43.5 L68.5,46 C69.4,46.7 70,47.8 70,49 L52,49 C52,47.8 52.6,46.7 53.5,46 L56.5,43.5 L57.5,34.5 L56.5,34.5 C55.1,34.5 54,33.4 54,32 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M61,49 L61,61"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.0" />
+    </group>
 </vector>

@@ -113,10 +113,14 @@
                 android:layout_height="44dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:minWidth="60dp"
+                android:minWidth="68dp"
                 android:paddingHorizontal="10dp"
                 android:text="关闭"
-                android:textSize="13.5sp" />
+                android:textSize="13.5sp"
+                app:icon="@drawable/ic_menu_close"
+                app:iconGravity="textStart"
+                app:iconPadding="4dp"
+                app:iconSize="16dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnShareText"
@@ -131,7 +135,11 @@
                 android:paddingHorizontal="8dp"
                 android:text="分享"
                 android:textSize="13.5sp"
-                app:cornerRadius="10dp" />
+                app:cornerRadius="10dp"
+                app:icon="@drawable/ic_menu_share"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="16dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnCopyAll"
@@ -145,7 +153,11 @@
                 android:paddingHorizontal="8dp"
                 android:text="复制全部"
                 android:textSize="13.5sp"
-                app:cornerRadius="10dp" />
+                app:cornerRadius="10dp"
+                app:icon="@drawable/ic_menu_copy"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="16dp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

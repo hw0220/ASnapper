@@ -178,67 +178,90 @@ class PinnedWindowController(
 
         fun addToolBtn(
             row: LinearLayout,
+            iconRes: Int,
             label: String,
             colorHex: String = "#FFFFFF",
             bold: Boolean = false,
             onClick: () -> Unit
         ) {
+            val tintColor = Color.parseColor(colorHex)
+            val iconSize = (19 * density).toInt()
+            val iv = ImageView(context).apply {
+                setImageResource(iconRes)
+                setColorFilter(tintColor)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
             val tv = TextView(context).apply {
                 text = label
-                textSize = 12.5f
+                textSize = 10.5f
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setTextColor(Color.parseColor(colorHex))
+                setTextColor(tintColor)
                 if (bold) setTypeface(null, Typeface.BOLD)
-                setPadding((4 * density).toInt(), (7 * density).toInt(), (4 * density).toInt(), (7 * density).toInt())
+            }
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                contentDescription = label
+                setPadding((2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt())
+                addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+                addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (2 * density).toInt()
+                    }
+                )
                 setOnClickListener { onClick() }
             }
             row.addView(
-                tv,
+                cell,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
         }
 
         // Row 1 (5 buttons)
-        addToolBtn(row1, "编辑", "#60A5FA") {
+        addToolBtn(row1, R.drawable.ic_menu_edit, "编辑", "#60A5FA") {
             setControlsVisible(false)
             ImageEditorActivity.start(context, filePath, pinId = pinId)
         }
-        addToolBtn(row1, "提字", "#34D399") {
+        addToolBtn(row1, R.drawable.ic_menu_ocr, "提字", "#34D399") {
             setControlsVisible(false)
             OcrResultActivity.start(context, filePath)
         }
-        addToolBtn(row1, "历史", "#FBBF24") {
+        addToolBtn(row1, R.drawable.ic_menu_history, "历史", "#FBBF24") {
             setControlsVisible(false)
             HistoryPickerActivity.start(context, pinId = pinId)
         }
-        addToolBtn(row1, "分享", "#38BDF8") {
+        addToolBtn(row1, R.drawable.ic_menu_share, "分享", "#38BDF8") {
             setControlsVisible(false)
             ASnapperApp.from(context).historyRepo.shareBitmap(bitmap)
         }
-        addToolBtn(row1, "透明") {
+        addToolBtn(row1, R.drawable.ic_menu_opacity, "透明") {
             opacityRow.visibility = if (opacityRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             safeUpdateLayout()
         }
 
         // Row 2 (5 buttons)
-        addToolBtn(row2, "贴边") {
+        addToolBtn(row2, R.drawable.ic_menu_dock, "贴边") {
             dockToEdge()
         }
-        addToolBtn(row2, "锁定") {
+        addToolBtn(row2, R.drawable.ic_menu_lock, "锁定") {
             setLocked(true)
         }
-        addToolBtn(row2, "复制") {
+        addToolBtn(row2, R.drawable.ic_menu_copy, "复制") {
             val ok = ASnapperApp.from(context).historyRepo.copyBitmapToClipboard(bitmap)
             Toast.makeText(context, if (ok) "已复制到剪贴板，可直接粘贴" else "复制失败", Toast.LENGTH_SHORT).show()
             setControlsVisible(false)
         }
-        addToolBtn(row2, "保存") {
+        addToolBtn(row2, R.drawable.ic_menu_save, "保存") {
             val ok = ASnapperApp.from(context).historyRepo.saveBitmapToGallery(bitmap)
             Toast.makeText(context, if (ok) "已保存到相册 Pictures/ASnapper" else "保存失败", Toast.LENGTH_SHORT).show()
             setControlsVisible(false)
         }
-        addToolBtn(row2, "关闭", "#FF4D4F", bold = true) {
+        addToolBtn(row2, R.drawable.ic_menu_close, "关闭", "#FF4D4F", bold = true) {
             dismiss(notifyCallback = true)
         }
 
@@ -347,7 +370,7 @@ class PinnedWindowController(
     private fun computeFixedToolbarWidthPx(): Int {
         val margin = (16 * density).roundToInt()
         val maxScreenWidth = (screenWidth() - margin * 2).coerceAtLeast((200 * density).roundToInt())
-        return min((256 * density).roundToInt(), maxScreenWidth)
+        return min((272 * density).roundToInt(), maxScreenWidth)
     }
 
     private fun imageOffsetInRoot(imageW: Int, menuVisible: Boolean): Int {

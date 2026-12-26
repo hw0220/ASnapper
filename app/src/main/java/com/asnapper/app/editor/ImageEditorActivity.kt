@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -19,10 +20,23 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.asnapper.app.ASnapperApp
+import com.asnapper.app.R
 import com.asnapper.app.databinding.ActivityImageEditorBinding
 import com.asnapper.app.ocr.OcrResultActivity
 
 class ImageEditorActivity : AppCompatActivity() {
+
+    private data class ToolItem(
+        val tool: AnnotationCanvasView.Tool,
+        val label: String,
+        val iconRes: Int
+    )
+
+    private data class ToolButtonViews(
+        val container: LinearLayout,
+        val icon: ImageView,
+        val label: TextView
+    )
 
     private lateinit var binding: ActivityImageEditorBinding
     private var filePath: String = ""
@@ -39,18 +53,18 @@ class ImageEditorActivity : AppCompatActivity() {
     )
 
     private val toolItems = listOf(
-        AnnotationCanvasView.Tool.PEN to "画笔",
-        AnnotationCanvasView.Tool.ARROW to "箭头",
-        AnnotationCanvasView.Tool.RECT to "方框",
-        AnnotationCanvasView.Tool.OVAL to "圆圈",
-        AnnotationCanvasView.Tool.HIGHLIGHTER to "荧光笔",
-        AnnotationCanvasView.Tool.MOSAIC to "马赛克",
-        AnnotationCanvasView.Tool.BLUR to "模糊",
-        AnnotationCanvasView.Tool.TEXT to "文字"
+        ToolItem(AnnotationCanvasView.Tool.PEN, "画笔", R.drawable.ic_tool_pen),
+        ToolItem(AnnotationCanvasView.Tool.ARROW, "箭头", R.drawable.ic_tool_arrow),
+        ToolItem(AnnotationCanvasView.Tool.RECT, "方框", R.drawable.ic_tool_rect),
+        ToolItem(AnnotationCanvasView.Tool.OVAL, "圆圈", R.drawable.ic_tool_oval),
+        ToolItem(AnnotationCanvasView.Tool.HIGHLIGHTER, "荧光笔", R.drawable.ic_tool_highlighter),
+        ToolItem(AnnotationCanvasView.Tool.MOSAIC, "马赛克", R.drawable.ic_tool_mosaic),
+        ToolItem(AnnotationCanvasView.Tool.BLUR, "模糊", R.drawable.ic_tool_blur),
+        ToolItem(AnnotationCanvasView.Tool.TEXT, "文字", R.drawable.ic_tool_text)
     )
 
     private val colorViews = mutableListOf<View>()
-    private val toolViews = mutableMapOf<AnnotationCanvasView.Tool, TextView>()
+    private val toolViews = mutableMapOf<AnnotationCanvasView.Tool, ToolButtonViews>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -171,40 +185,64 @@ class ImageEditorActivity : AppCompatActivity() {
 
     private fun setupTools() {
         val density = resources.displayMetrics.density
-        toolItems.forEach { (tool, label) ->
+        val iconSize = (19 * density).toInt()
+        toolItems.forEach { item ->
+            val iv = ImageView(this).apply {
+                setImageResource(item.iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
             val tv = TextView(this).apply {
-                text = label
-                textSize = 13.5f
+                text = item.label
+                textSize = 10.5f
+                maxLines = 1
                 gravity = Gravity.CENTER
-                val pH = (14 * density).toInt()
-                val pV = (8 * density).toInt()
+            }
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                contentDescription = item.label
+                val pH = (12 * density).toInt()
+                val pV = (6 * density).toInt()
                 setPadding(pH, pV, pH, pV)
+                minimumWidth = (54 * density).toInt()
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
                     marginEnd = (6 * density).toInt()
                 }
+                addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+                addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (2 * density).toInt()
+                    }
+                )
                 setOnClickListener {
-                    binding.canvasView.currentTool = tool
-                    refreshToolSelection(tool)
+                    binding.canvasView.currentTool = item.tool
+                    refreshToolSelection(item.tool)
                 }
             }
-            toolViews[tool] = tv
-            binding.toolContainer.addView(tv)
+            toolViews[item.tool] = ToolButtonViews(container, iv, tv)
+            binding.toolContainer.addView(container)
         }
         refreshToolSelection(AnnotationCanvasView.Tool.PEN)
     }
 
     private fun refreshToolSelection(selected: AnnotationCanvasView.Tool) {
         val density = resources.displayMetrics.density
-        toolViews.forEach { (tool, tv) ->
+        toolViews.forEach { (tool, views) ->
             val active = tool == selected
-            tv.setTextColor(if (active) Color.WHITE else Color.parseColor("#94A3B8"))
-            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = GradientDrawable().apply {
+            val tintColor = if (active) Color.WHITE else Color.parseColor("#CBD5E1")
+            views.icon.setColorFilter(tintColor)
+            views.label.setTextColor(tintColor)
+            views.label.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            views.container.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 18f * density
+                cornerRadius = 14f * density
                 setColor(if (active) Color.parseColor("#2563EB") else Color.parseColor("#334155"))
             }
         }

@@ -13,6 +13,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -49,16 +50,21 @@ class CropOverlayManager(private val context: Context) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_pin_toolbar)
-            val padH = (10 * density).toInt()
-            val padV = (8 * density).toInt()
+            val padH = (8 * density).toInt()
+            val padV = (6 * density).toInt()
             setPadding(padH, padV, padH, padV)
             elevation = 10 * density
         }
 
-        var fullScreenBtn: TextView? = null
+        var fullScreenIcon: ImageView? = null
+        var fullScreenLabel: TextView? = null
         lateinit var cropView: CropSelectionView
         fun syncFullScreenButton() {
-            fullScreenBtn?.text = if (cropView.isFullScreenActive) "返回" else "全屏"
+            val isFs = cropView.isFullScreenActive
+            fullScreenIcon?.setImageResource(
+                if (isFs) R.drawable.ic_menu_restore_crop else R.drawable.ic_menu_fullscreen
+            )
+            fullScreenLabel?.text = if (isFs) "返回" else "全屏"
         }
         cropView = CropSelectionView(
             context = context,
@@ -84,50 +90,81 @@ class CropOverlayManager(private val context: Context) {
             return cropped to rect
         }
 
-        fun makeActionButton(label: String, highlight: Boolean = false, onClick: () -> Unit): TextView {
-            return TextView(context).apply {
+        fun makeActionButton(
+            iconRes: Int,
+            label: String,
+            highlight: Boolean = false,
+            onClick: () -> Unit
+        ): Triple<LinearLayout, ImageView, TextView> {
+            val tintColor = if (highlight) Color.parseColor("#60A5FA") else Color.WHITE
+            val iconSize = (20 * density).toInt()
+            val iv = ImageView(context).apply {
+                setImageResource(iconRes)
+                setColorFilter(tintColor)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val tv = TextView(context).apply {
                 text = label
-                textSize = 13.5f
-                setTextColor(if (highlight) Color.parseColor("#60A5FA") else Color.WHITE)
+                textSize = 10.5f
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setTextColor(tintColor)
                 if (highlight) setTypeface(null, Typeface.BOLD)
+            }
+            val container = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                contentDescription = label
                 val pH = (9 * density).toInt()
-                val pV = (6 * density).toInt()
+                val pV = (4 * density).toInt()
                 setPadding(pH, pV, pH, pV)
+                addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+                addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (2 * density).toInt()
+                    }
+                )
                 setOnClickListener { onClick() }
             }
+            return Triple(container, iv, tv)
         }
 
-        val fsButton = makeActionButton("全屏") {
+        val (fsContainer, fsIv, fsTv) = makeActionButton(R.drawable.ic_menu_fullscreen, "全屏") {
             cropView.toggleFullScreen()
         }
-        fullScreenBtn = fsButton
-        actionBar.addView(fsButton)
-        actionBar.addView(makeActionButton("分享") {
+        fullScreenIcon = fsIv
+        fullScreenLabel = fsTv
+        actionBar.addView(fsContainer)
+        actionBar.addView(makeActionButton(R.drawable.ic_menu_share, "分享") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             app.historyRepo.saveToHistory(cropped)
             dismiss()
             app.historyRepo.shareBitmap(cropped)
-        })
-        actionBar.addView(makeActionButton("提字") {
+        }.first)
+        actionBar.addView(makeActionButton(R.drawable.ic_menu_ocr, "提字") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             val file = app.historyRepo.saveToHistory(cropped)
             dismiss()
             OcrResultActivity.start(context, file.absolutePath)
-        })
-        actionBar.addView(makeActionButton("编辑") {
+        }.first)
+        actionBar.addView(makeActionButton(R.drawable.ic_menu_edit, "编辑") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             val file = app.historyRepo.saveToHistory(cropped)
             dismiss()
             ImageEditorActivity.start(context, file.absolutePath, pinId = null)
-        })
-        actionBar.addView(makeActionButton("历史") {
+        }.first)
+        actionBar.addView(makeActionButton(R.drawable.ic_menu_history, "历史") {
             dismiss()
             HistoryPickerActivity.start(context, pinId = null)
-        })
-        actionBar.addView(makeActionButton("贴图", highlight = true) {
+        }.first)
+        actionBar.addView(makeActionButton(R.drawable.ic_menu_pin, "贴图", highlight = true) {
             val (cropped, _) = extractCropped()
             val screenRect = RectF(cropView.selectionRect)
             val app = ASnapperApp.from(context)
@@ -138,7 +175,7 @@ class CropOverlayManager(private val context: Context) {
             dismiss()
             app.pinManager.pinBitmap(cropped, file.absolutePath, screenRect)
             app.syncOverlayServices()
-        })
+        }.first)
 
         // Top hint banner
         val hintBanner = TextView(context).apply {
