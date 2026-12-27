@@ -150,14 +150,26 @@ class HistoryRepository(private val context: Context) {
 
     fun shareBitmap(bitmap: Bitmap) {
         try {
+            val app = com.asnapper.app.ASnapperApp.from(context)
             // Auto-dock any expanded pins cleanly to the edge so they never block the share sheet,
             // and the user can tap the edge tab anytime to bring the pin right back!
-            com.asnapper.app.ASnapperApp.from(context).pinManager.dockAllPins()
+            app.pinManager.dockAllPins()
 
-            sharedDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+            val prefs = app.prefs
+            val wmText = prefs.shareWatermarkText.trim()
+            val toShare = if (prefs.shareWatermarkEnabled && wmText.isNotEmpty()) {
+                WatermarkRenderer.applyWatermark(bitmap, wmText, prefs.shareWatermarkLevel)
+            } else {
+                bitmap
+            }
+
+            sharedDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(10)?.forEach { it.delete() }
             val tempFile = File(sharedDir, "share_${System.currentTimeMillis()}.png")
             FileOutputStream(tempFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                toShare.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (toShare !== bitmap) {
+                toShare.recycle()
             }
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -178,12 +190,39 @@ class HistoryRepository(private val context: Context) {
         val validFiles = files.filter { it.exists() && it.isFile }
         if (validFiles.isEmpty()) return false
         return try {
+            val app = com.asnapper.app.ASnapperApp.from(context)
             // Auto-dock any expanded pins cleanly to the edge so they never block the share sheet.
-            com.asnapper.app.ASnapperApp.from(context).pinManager.dockAllPins()
+            app.pinManager.dockAllPins()
 
+            val prefs = app.prefs
+            val wmText = prefs.shareWatermarkText.trim()
+            val useWatermark = prefs.shareWatermarkEnabled && wmText.isNotEmpty()
+            val wmLevel = prefs.shareWatermarkLevel
+            if (useWatermark) {
+                sharedDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(20)?.forEach { it.delete() }
+            }
+
+            val stamp = System.currentTimeMillis()
             val uris = ArrayList<Uri>(validFiles.size)
-            for (file in validFiles) {
-                uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+            for ((index, file) in validFiles.withIndex()) {
+                val targetFile = if (useWatermark) {
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                    if (bmp != null) {
+                        val watermarked = WatermarkRenderer.applyWatermark(bmp, wmText, wmLevel)
+                        val outFile = File(sharedDir, "share_wm_${stamp}_$index.png")
+                        FileOutputStream(outFile).use { out ->
+                            watermarked.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        if (watermarked !== bmp) watermarked.recycle()
+                        bmp.recycle()
+                        outFile
+                    } else {
+                        file
+                    }
+                } else {
+                    file
+                }
+                uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile))
             }
             if (uris.isEmpty()) return false
 

@@ -452,6 +452,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         }
 
         setupTwoFingerGestureSettings()
+        setupShareWatermarkSettings()
 
         binding.switchAreaCrop.isChecked = prefs.areaCropEnabled
         binding.switchAreaCrop.setOnCheckedChangeListener { _, checked ->
@@ -492,6 +493,56 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             refreshDelayButtons()
         }
         refreshDelayButtons()
+    }
+
+    private fun setupShareWatermarkSettings() {
+        val prefs = app.prefs
+
+        binding.switchShareWatermark.isChecked = prefs.shareWatermarkEnabled
+        binding.switchShareWatermark.setOnCheckedChangeListener { _, checked ->
+            prefs.shareWatermarkEnabled = checked
+            refreshShareWatermarkUi()
+        }
+
+        binding.btnWatermarkSingle.setOnClickListener {
+            prefs.shareWatermarkLevel = AppPrefs.WATERMARK_SINGLE
+            refreshShareWatermarkUi()
+        }
+        binding.btnWatermarkDiagonal.setOnClickListener {
+            prefs.shareWatermarkLevel = AppPrefs.WATERMARK_DIAGONAL
+            refreshShareWatermarkUi()
+        }
+        binding.btnWatermarkDense.setOnClickListener {
+            prefs.shareWatermarkLevel = AppPrefs.WATERMARK_DENSE
+            refreshShareWatermarkUi()
+        }
+
+        binding.etWatermarkText.setText(prefs.shareWatermarkText)
+        binding.etWatermarkText.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                prefs.shareWatermarkText = s?.toString().orEmpty()
+            }
+        })
+
+        refreshShareWatermarkUi()
+    }
+
+    private fun refreshShareWatermarkUi() {
+        val prefs = app.prefs
+        val enabled = prefs.shareWatermarkEnabled
+        val level = prefs.shareWatermarkLevel
+
+        binding.watermarkOptionsBox.alpha = if (enabled) 1.0f else 0.48f
+        binding.btnWatermarkSingle.isEnabled = enabled
+        binding.btnWatermarkDiagonal.isEnabled = enabled
+        binding.btnWatermarkDense.isEnabled = enabled
+        binding.etWatermarkText.isEnabled = enabled
+
+        styleToggleBtn(binding.btnWatermarkSingle, level == AppPrefs.WATERMARK_SINGLE)
+        styleToggleBtn(binding.btnWatermarkDiagonal, level == AppPrefs.WATERMARK_DIAGONAL)
+        styleToggleBtn(binding.btnWatermarkDense, level == AppPrefs.WATERMARK_DENSE)
     }
 
     private fun setupTwoFingerGestureSettings() {

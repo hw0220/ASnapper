@@ -233,12 +233,25 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Main canvas -->
-    <com.asnapper.app.editor.AnnotationCanvasView
-        android:id="@+id/canvasView"
+    <!-- Main canvas with centered live thickness/level preview -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1">
+
+        <com.asnapper.app.editor.AnnotationCanvasView
+            android:id="@+id/canvasView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <com.asnapper.app.editor.EditorSliderPreviewView
+            android:id="@+id/sliderPreview"
+            android:layout_width="104dp"
+            android:layout_height="104dp"
+            android:layout_gravity="center"
+            android:elevation="12dp"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <!-- Bottom control panel -->
     <LinearLayout
@@ -249,7 +262,7 @@
         android:paddingTop="8dp"
         android:paddingBottom="12dp">
 
-        <!-- Colors & thickness -->
+        <!-- Colors, thickness/level slider & rect fill toggle -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -266,9 +279,10 @@
                 android:orientation="horizontal" />
 
             <TextView
+                android:id="@+id/tvSeekLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="10dp"
                 android:text="粗细"
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
@@ -280,6 +294,29 @@
                 android:layout_weight="1"
                 android:max="20"
                 android:progress="5" />
+
+            <TextView
+                android:id="@+id/tvSeekValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="2dp"
+                android:text="3级"
+                android:textColor="#60A5FA"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnRectFill"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="填充"
+                android:textColor="#CBD5E1"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Tool bar -->

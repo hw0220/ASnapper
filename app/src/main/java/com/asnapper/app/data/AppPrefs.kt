@@ -71,11 +71,35 @@ class AppPrefs(context: Context) {
             value.coerceIn(MIN_HISTORY_MAX, MAX_HISTORY_MAX)
         ).apply()
 
+    /** Whether to draw a custom watermark when sharing images. Default false. */
+    var shareWatermarkEnabled: Boolean
+        get() = sp.getBoolean(KEY_SHARE_WATERMARK_ENABLED, false)
+        set(value) = sp.edit().putBoolean(KEY_SHARE_WATERMARK_ENABLED, value).apply()
+
+    /** Share watermark level: 0 = single, 1 = diagonal, 2 = dense. Default 0. */
+    var shareWatermarkLevel: Int
+        get() = sp.getInt(KEY_SHARE_WATERMARK_LEVEL, WATERMARK_SINGLE)
+            .coerceIn(WATERMARK_SINGLE, WATERMARK_DENSE)
+        set(value) = sp.edit().putInt(
+            KEY_SHARE_WATERMARK_LEVEL,
+            value.coerceIn(WATERMARK_SINGLE, WATERMARK_DENSE)
+        ).apply()
+
+    /** Custom text rendered on shared images when shareWatermarkEnabled is true. */
+    var shareWatermarkText: String
+        get() = sp.getString(KEY_SHARE_WATERMARK_TEXT, DEFAULT_WATERMARK_TEXT) ?: DEFAULT_WATERMARK_TEXT
+        set(value) = sp.edit().putString(KEY_SHARE_WATERMARK_TEXT, value).apply()
+
     companion object {
         const val MIN_HISTORY_MAX = 10
         const val MAX_HISTORY_MAX = 200
         const val DEFAULT_HISTORY_MAX = 30
         const val HISTORY_STEP = 5
+
+        const val WATERMARK_SINGLE = 0
+        const val WATERMARK_DIAGONAL = 1
+        const val WATERMARK_DENSE = 2
+        const val DEFAULT_WATERMARK_TEXT = "ASnapper"
 
         private const val KEY_AUTO_START_BOOT = "auto_start_boot"
         private const val KEY_AREA_CROP = "area_crop"
@@ -85,5 +109,8 @@ class AppPrefs(context: Context) {
         private const val KEY_HIDE_PINS_CAPTURE = "hide_pins_capture"
         private const val KEY_CAPTURE_SECURE_LAYERS = "capture_secure_layers"
         private const val KEY_HISTORY_MAX_COUNT = "history_max_count"
+        private const val KEY_SHARE_WATERMARK_ENABLED = "share_watermark_enabled"
+        private const val KEY_SHARE_WATERMARK_LEVEL = "share_watermark_level"
+        private const val KEY_SHARE_WATERMARK_TEXT = "share_watermark_text"
     }
 }
