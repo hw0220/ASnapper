@@ -15,8 +15,8 @@ import kotlin.math.min
 
 /**
  * Centered live preview overlay shown in the middle of the editable canvas
- * while adjusting stroke thickness, mosaic level, or blur level.
- * Fades out smoothly over 100ms when the user releases the SeekBar.
+ * while adjusting thickness, badge size, text size, or mosaic/blur level.
+ * Fades out smoothly over 100ms when released.
  */
 class EditorSliderPreviewView @JvmOverloads constructor(
     context: Context,
@@ -24,7 +24,7 @@ class EditorSliderPreviewView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     enum class PreviewMode {
-        STROKE, RECT_STROKE, RECT_FILL, TEXT_SIZE, MOSAIC_LEVEL, BLUR_LEVEL
+        STROKE, RECT_STROKE, RECT_FILL, OVAL_STROKE, TEXT_SIZE, NUMBER_BADGE, MOSAIC_LEVEL, BLUR_LEVEL
     }
 
     private val density = resources.displayMetrics.density
@@ -34,10 +34,10 @@ class EditorSliderPreviewView @JvmOverloads constructor(
     private var diameterPx: Float = 16f * density
     private var strokeScale: Float = 1.0f
     private var effectLevel: Int = 3
-    private var isHighlighter: Boolean = false
+    private var nextNumber: Int = 1
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 15, 23, 42)
+        color = Color.argb(220, 22, 27, 38)
         style = Paint.Style.FILL
     }
     private val bgBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -60,19 +60,24 @@ class EditorSliderPreviewView @JvmOverloads constructor(
 
     fun showStrokePreview(
         tool: AnnotationCanvasView.Tool,
+        shapeMode: AnnotationCanvasView.ShapeMode,
         color: Int,
         diameterViewPx: Float,
         scale: Float,
-        rectFilled: Boolean
+        nextBadgeNumber: Int = 1
     ) {
         this.previewColor = color
-        this.diameterPx = diameterViewPx.coerceIn(4f * density, 68f * density)
+        this.diameterPx = diameterViewPx.coerceIn(4f * density, 64f * density)
         this.strokeScale = scale
-        this.isHighlighter = (tool == AnnotationCanvasView.Tool.HIGHLIGHTER)
-        this.mode = when {
-            tool == AnnotationCanvasView.Tool.TEXT -> PreviewMode.TEXT_SIZE
-            tool == AnnotationCanvasView.Tool.RECT && rectFilled -> PreviewMode.RECT_FILL
-            tool == AnnotationCanvasView.Tool.RECT -> PreviewMode.RECT_STROKE
+        this.nextNumber = nextBadgeNumber
+        this.mode = when (tool) {
+            AnnotationCanvasView.Tool.TEXT -> PreviewMode.TEXT_SIZE
+            AnnotationCanvasView.Tool.NUMBER -> PreviewMode.NUMBER_BADGE
+            AnnotationCanvasView.Tool.SHAPE -> when (shapeMode) {
+                AnnotationCanvasView.ShapeMode.RECT_FILL -> PreviewMode.RECT_FILL
+                AnnotationCanvasView.ShapeMode.OVAL -> PreviewMode.OVAL_STROKE
+                AnnotationCanvasView.ShapeMode.RECT_OUTLINE -> PreviewMode.RECT_STROKE
+            }
             else -> PreviewMode.STROKE
         }
         revealImmediately()
@@ -91,11 +96,25 @@ class EditorSliderPreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Fades out over exactly 100ms as requested. */
+    /** Fades out over exactly 100ms. */
     fun fadeOut() {
         animate().cancel()
         if (visibility != VISIBLE) return
         animate()
+            .alpha(0f)
+            .setDuration(FADE_OUT_DURATION_MS)
+            .withEndAction {
+                visibility = GONE
+                alpha = 1f
+            }
+            .start()
+    }
+
+    fun fadeOutDelayed(delayMs: Long = 450L) {
+        animate().cancel()
+        if (visibility != VISIBLE) return
+        animate()
+            .setStartDelay(delayMs)
             .alpha(0f)
             .setDuration(FADE_OUT_DURATION_MS)
             .withEndAction {
@@ -122,12 +141,11 @@ class EditorSliderPreviewView @JvmOverloads constructor(
 
         when (mode) {
             PreviewMode.STROKE -> {
-                val r = (diameterPx / 2f).coerceIn(2f * density, min(w, h) * 0.36f)
+                val r = (diameterPx / 2f).coerceIn(2f * density, min(w, h) * 0.34f)
                 shapePaint.reset()
                 shapePaint.isAntiAlias = true
                 shapePaint.style = Paint.Style.FILL
                 shapePaint.color = previewColor
-                shapePaint.alpha = if (isHighlighter) 130 else 255
                 canvas.drawCircle(cx, cy, r, shapePaint)
                 canvas.drawCircle(cx, cy, r + 0.8f * density, contrastRingPaint)
             }
@@ -154,6 +172,17 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 canvas.drawRect(cx - boxHalf, cy - boxHalf, cx + boxHalf, cy + boxHalf, contrastRingPaint)
             }
 
+            PreviewMode.OVAL_STROKE -> {
+                val r = min(w, h) * 0.25f
+                val sw = (diameterPx * 0.65f).coerceIn(2f * density, 14f * density)
+                shapePaint.reset()
+                shapePaint.isAntiAlias = true
+                shapePaint.style = Paint.Style.STROKE
+                shapePaint.strokeWidth = sw
+                shapePaint.color = previewColor
+                canvas.drawCircle(cx, cy, r, shapePaint)
+            }
+
             PreviewMode.TEXT_SIZE -> {
                 val textSz = (16f * density * strokeScale).coerceIn(12f * density, 40f * density)
                 shapePaint.reset()
@@ -167,11 +196,29 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 canvas.drawText("Aa", cx, baseline, shapePaint)
             }
 
+            PreviewMode.NUMBER_BADGE -> {
+                val r = (13f * density * strokeScale).coerceIn(10f * density, 28f * density)
+                shapePaint.reset()
+                shapePaint.isAntiAlias = true
+                shapePaint.style = Paint.Style.FILL
+                shapePaint.color = previewColor
+                canvas.drawCircle(cx, cy, r, shapePaint)
+                canvas.drawCircle(cx, cy, r, contrastRingPaint)
+
+                val lum = (0.299 * Color.red(previewColor) + 0.587 * Color.green(previewColor) + 0.114 * Color.blue(previewColor)) / 255.0
+                shapePaint.color = if (lum > 0.72) Color.parseColor("#0F172A") else Color.WHITE
+                shapePaint.textSize = r * 1.15f
+                shapePaint.textAlign = Paint.Align.CENTER
+                shapePaint.typeface = Typeface.DEFAULT_BOLD
+                val fm = shapePaint.fontMetrics
+                val baseline = cy - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(nextNumber.toString(), cx, baseline, shapePaint)
+            }
+
             PreviewMode.MOSAIC_LEVEL -> {
                 val gridSize = 46f * density
                 val left = cx - gridSize / 2f
                 val top = cy - gridSize / 2f - 8f * density
-                // Coarser mosaic at higher level: 6x6 (Lv1) down to 2x2 (Lv5)
                 val cells = (7 - effectLevel).coerceIn(2, 6)
                 val cellSize = gridSize / cells
                 shapePaint.reset()
@@ -206,9 +253,9 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                     iconCy,
                     innerR,
                     intArrayOf(
-                        Color.argb(235, 96, 165, 250),
-                        Color.argb(145, 96, 165, 250),
-                        Color.argb(0, 96, 165, 250)
+                        Color.argb(235, 47, 124, 246),
+                        Color.argb(145, 47, 124, 246),
+                        Color.argb(0, 47, 124, 246)
                     ),
                     floatArrayOf(0f, 0.45f, 1f),
                     Shader.TileMode.CLAMP

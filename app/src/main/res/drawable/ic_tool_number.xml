@@ -4,23 +4,17 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Numbered callout badge icon ① -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M9,11 L4,16 V19 H7 L12,14"
+        android:pathData="M3.5,12 A8.5,8.5 0 1,0 20.5,12 A8.5,8.5 0 1,0 3.5,12 Z"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="2.0" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M18.5,5.5 L11.5,12.5 L8.5,9.5 L15.5,2.5 A2.12,2.12 0 0,1 18.5,5.5 Z"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.0" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M4,21 H20"
+        android:pathData="M10.2,9.5 L12.2,8 V16 M10.2,16 H14.2"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"

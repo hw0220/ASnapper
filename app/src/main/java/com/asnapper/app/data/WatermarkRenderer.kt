@@ -5,16 +5,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Renders configurable share-only watermarks onto a copy of a bitmap without mutating the source.
- * Supports three density levels:
- *  - [AppPrefs.WATERMARK_SINGLE]: single bottom-right corner watermark
- *  - [AppPrefs.WATERMARK_DIAGONAL]: angled diagonal watermark grid at balanced spacing
- *  - [AppPrefs.WATERMARK_DENSE]: high-density angled full-canvas watermark grid
+ * Supports three modes:
+ *  - [AppPrefs.WATERMARK_SINGLE]: single centered watermark in the middle of the image
+ *  - [AppPrefs.WATERMARK_DIAGONAL]: single diagonal line of watermarks running from top-right to bottom-left
+ *  - [AppPrefs.WATERMARK_DENSE]: full-canvas angled tiled watermark grid (balanced spacing)
  */
 object WatermarkRenderer {
 
@@ -40,24 +41,59 @@ object WatermarkRenderer {
 
         when (level) {
             AppPrefs.WATERMARK_SINGLE -> {
-                val textSize = max(24f, minDim * 0.040f).coerceAtMost(84f)
+                // Single watermark placed dead-center on the image
+                val textSize = max(28f, minDim * 0.052f).coerceAtMost(96f)
                 textPaint.textSize = textSize
-                textPaint.color = Color.argb(175, 255, 255, 255)
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.color = Color.argb(160, 255, 255, 255)
                 strokePaint.textSize = textSize
-                strokePaint.strokeWidth = max(2f, textSize * 0.08f)
-                strokePaint.color = Color.argb(135, 15, 23, 42)
+                strokePaint.textAlign = Paint.Align.CENTER
+                strokePaint.strokeWidth = max(2.2f, textSize * 0.08f)
+                strokePaint.color = Color.argb(125, 15, 23, 42)
 
-                val textW = textPaint.measureText(cleanText)
                 val fm = textPaint.fontMetrics
-                val margin = max(18f, minDim * 0.035f)
-                val x = (w - margin - textW).coerceAtLeast(margin)
-                val y = (h - margin - fm.descent).coerceAtLeast(margin - fm.ascent)
+                val cx = w / 2f
+                val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
 
-                canvas.drawText(cleanText, x, y, strokePaint)
-                canvas.drawText(cleanText, x, y, textPaint)
+                canvas.drawText(cleanText, cx, baselineY, strokePaint)
+                canvas.drawText(cleanText, cx, baselineY, textPaint)
             }
 
             AppPrefs.WATERMARK_DIAGONAL -> {
+                // Single diagonal line connecting top-right (w, 0) to bottom-left (0, h),
+                // oriented bottom-left -> top-right so text stays upright and legible.
+                val textSize = max(22f, minDim * 0.038f).coerceAtMost(74f)
+                textPaint.textSize = textSize
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.color = Color.argb(125, 255, 255, 255)
+                strokePaint.textSize = textSize
+                strokePaint.textAlign = Paint.Align.CENTER
+                strokePaint.strokeWidth = max(1.8f, textSize * 0.075f)
+                strokePaint.color = Color.argb(95, 15, 23, 42)
+
+                val textW = textPaint.measureText(cleanText).coerceAtLeast(textSize)
+                val stepX = textW + textSize * 1.45f
+                val diag = hypot(w.toDouble(), h.toDouble()).toFloat()
+                val angleDeg = Math.toDegrees(atan2(-h.toDouble(), w.toDouble())).toFloat()
+                val fm = textPaint.fontMetrics
+                val baselineOffset = -(fm.ascent + fm.descent) / 2f
+
+                canvas.save()
+                canvas.translate(w / 2f, h / 2f)
+                canvas.rotate(angleDeg)
+
+                val halfSpan = diag * 0.52f
+                val countEachSide = (halfSpan / stepX).toInt() + 1
+                for (i in -countEachSide..countEachSide) {
+                    val x = i * stepX
+                    canvas.drawText(cleanText, x, baselineOffset, strokePaint)
+                    canvas.drawText(cleanText, x, baselineOffset, textPaint)
+                }
+                canvas.restore()
+            }
+
+            AppPrefs.WATERMARK_DENSE -> {
+                // Full-canvas balanced angled tiled watermark (formerly "斜行水印")
                 val textSize = max(22f, minDim * 0.036f).coerceAtMost(72f)
                 drawTiledWatermark(
                     canvas = canvas,
@@ -69,24 +105,6 @@ object WatermarkRenderer {
                     strokeAlpha = 72,
                     xGapMultiplier = 2.0f,
                     yStepMultiplier = 4.6f,
-                    angleDeg = -30f,
-                    textPaint = textPaint,
-                    strokePaint = strokePaint
-                )
-            }
-
-            AppPrefs.WATERMARK_DENSE -> {
-                val textSize = max(20f, minDim * 0.032f).coerceAtMost(64f)
-                drawTiledWatermark(
-                    canvas = canvas,
-                    w = w,
-                    h = h,
-                    text = cleanText,
-                    textSize = textSize,
-                    textAlpha = 110,
-                    strokeAlpha = 86,
-                    xGapMultiplier = 0.85f,
-                    yStepMultiplier = 2.35f,
                     angleDeg = -30f,
                     textPaint = textPaint,
                     strokePaint = strokePaint
@@ -111,8 +129,10 @@ object WatermarkRenderer {
         strokePaint: Paint
     ) {
         textPaint.textSize = textSize
+        textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = Color.argb(textAlpha, 255, 255, 255)
         strokePaint.textSize = textSize
+        strokePaint.textAlign = Paint.Align.LEFT
         strokePaint.strokeWidth = max(1.6f, textSize * 0.07f)
         strokePaint.color = Color.argb(strokeAlpha, 15, 23, 42)
 
