@@ -4,19 +4,16 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Centered live preview overlay shown in the middle of the editable canvas
- * while adjusting thickness, badge size, text size, or mosaic/blur level.
- * Fades out smoothly over 100ms when released.
+ * while selecting stroke thickness, highlighter opacity, or mosaic intensity.
+ * Fades out smoothly over 100ms.
  */
 class EditorSliderPreviewView @JvmOverloads constructor(
     context: Context,
@@ -24,20 +21,22 @@ class EditorSliderPreviewView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     enum class PreviewMode {
-        STROKE, RECT_STROKE, RECT_FILL, OVAL_STROKE, TEXT_SIZE, NUMBER_BADGE, MOSAIC_LEVEL, BLUR_LEVEL
+        STROKE, RECT_STROKE, RECT_FILL, OVAL_STROKE, OVAL_FILL, TEXT_SIZE, NUMBER_BADGE, MOSAIC_LEVEL
     }
 
     private val density = resources.displayMetrics.density
 
     private var mode: PreviewMode = PreviewMode.STROKE
-    private var previewColor: Int = Color.parseColor("#EF4444")
+    private var previewColor: Int = Color.parseColor("#F43F3E")
     private var diameterPx: Float = 16f * density
     private var strokeScale: Float = 1.0f
-    private var effectLevel: Int = 3
+    private var previewAlpha: Int = 255
+    private var textWhiteStroke: Boolean = true
+    private var mosaicLevel: Int = 3
     private var nextNumber: Int = 1
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 22, 27, 38)
+        color = Color.argb(225, 22, 22, 24)
         style = Paint.Style.FILL
     }
     private val bgBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,6 +45,14 @@ class EditorSliderPreviewView @JvmOverloads constructor(
         strokeWidth = 1.2f * density
     }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val whiteTextOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
     private val contrastRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(180, 255, 255, 255)
         style = Paint.Style.STROKE
@@ -60,32 +67,38 @@ class EditorSliderPreviewView @JvmOverloads constructor(
 
     fun showStrokePreview(
         tool: AnnotationCanvasView.Tool,
-        shapeMode: AnnotationCanvasView.ShapeMode,
+        shapeKind: AnnotationCanvasView.ShapeKind,
+        shapeFilled: Boolean,
         color: Int,
         diameterViewPx: Float,
         scale: Float,
+        alpha: Int = 255,
+        textWhiteStroke: Boolean = true,
         nextBadgeNumber: Int = 1
     ) {
         this.previewColor = color
         this.diameterPx = diameterViewPx.coerceIn(4f * density, 64f * density)
         this.strokeScale = scale
+        this.previewAlpha = alpha
+        this.textWhiteStroke = textWhiteStroke
         this.nextNumber = nextBadgeNumber
         this.mode = when (tool) {
             AnnotationCanvasView.Tool.TEXT -> PreviewMode.TEXT_SIZE
             AnnotationCanvasView.Tool.NUMBER -> PreviewMode.NUMBER_BADGE
-            AnnotationCanvasView.Tool.SHAPE -> when (shapeMode) {
-                AnnotationCanvasView.ShapeMode.RECT_FILL -> PreviewMode.RECT_FILL
-                AnnotationCanvasView.ShapeMode.OVAL -> PreviewMode.OVAL_STROKE
-                AnnotationCanvasView.ShapeMode.RECT_OUTLINE -> PreviewMode.RECT_STROKE
+            AnnotationCanvasView.Tool.SHAPE -> when {
+                shapeKind == AnnotationCanvasView.ShapeKind.RECT && shapeFilled -> PreviewMode.RECT_FILL
+                shapeKind == AnnotationCanvasView.ShapeKind.RECT -> PreviewMode.RECT_STROKE
+                shapeFilled -> PreviewMode.OVAL_FILL
+                else -> PreviewMode.OVAL_STROKE
             }
             else -> PreviewMode.STROKE
         }
         revealImmediately()
     }
 
-    fun showEffectLevelPreview(isMosaic: Boolean, level: Int) {
-        this.effectLevel = level.coerceIn(1, 5)
-        this.mode = if (isMosaic) PreviewMode.MOSAIC_LEVEL else PreviewMode.BLUR_LEVEL
+    fun showMosaicLevelPreview(level: Int) {
+        this.mosaicLevel = level.coerceIn(1, 5)
+        this.mode = PreviewMode.MOSAIC_LEVEL
         revealImmediately()
     }
 
@@ -96,21 +109,8 @@ class EditorSliderPreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Fades out over exactly 100ms. */
-    fun fadeOut() {
-        animate().cancel()
-        if (visibility != VISIBLE) return
-        animate()
-            .alpha(0f)
-            .setDuration(FADE_OUT_DURATION_MS)
-            .withEndAction {
-                visibility = GONE
-                alpha = 1f
-            }
-            .start()
-    }
-
-    fun fadeOutDelayed(delayMs: Long = 450L) {
+    /** Fades out over exactly 100ms after a brief display dwell. */
+    fun fadeOutDelayed(delayMs: Long = 380L) {
         animate().cancel()
         if (visibility != VISIBLE) return
         animate()
@@ -146,6 +146,7 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 shapePaint.isAntiAlias = true
                 shapePaint.style = Paint.Style.FILL
                 shapePaint.color = previewColor
+                shapePaint.alpha = previewAlpha
                 canvas.drawCircle(cx, cy, r, shapePaint)
                 canvas.drawCircle(cx, cy, r + 0.8f * density, contrastRingPaint)
             }
@@ -183,8 +184,19 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 canvas.drawCircle(cx, cy, r, shapePaint)
             }
 
+            PreviewMode.OVAL_FILL -> {
+                val r = (min(w, h) * 0.18f + (strokeScale - 0.5f) * 6f * density)
+                    .coerceIn(14f * density, min(w, h) * 0.30f)
+                shapePaint.reset()
+                shapePaint.isAntiAlias = true
+                shapePaint.style = Paint.Style.FILL
+                shapePaint.color = previewColor
+                canvas.drawCircle(cx, cy, r, shapePaint)
+                canvas.drawCircle(cx, cy, r, contrastRingPaint)
+            }
+
             PreviewMode.TEXT_SIZE -> {
-                val textSz = (16f * density * strokeScale).coerceIn(12f * density, 40f * density)
+                val textSz = (16f * density * strokeScale).coerceIn(12f * density, 38f * density)
                 shapePaint.reset()
                 shapePaint.isAntiAlias = true
                 shapePaint.color = previewColor
@@ -193,6 +205,11 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 shapePaint.typeface = Typeface.DEFAULT_BOLD
                 val fm = shapePaint.fontMetrics
                 val baseline = cy - (fm.ascent + fm.descent) / 2f
+                if (textWhiteStroke) {
+                    whiteTextOutlinePaint.textSize = textSz
+                    whiteTextOutlinePaint.strokeWidth = (textSz * 0.16f).coerceAtLeast(2.5f * density)
+                    canvas.drawText("Aa", cx, baseline, whiteTextOutlinePaint)
+                }
                 canvas.drawText("Aa", cx, baseline, shapePaint)
             }
 
@@ -219,7 +236,7 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                 val gridSize = 46f * density
                 val left = cx - gridSize / 2f
                 val top = cy - gridSize / 2f - 8f * density
-                val cells = (7 - effectLevel).coerceIn(2, 6)
+                val cells = (7 - mosaicLevel).coerceIn(2, 6)
                 val cellSize = gridSize / cells
                 shapePaint.reset()
                 shapePaint.isAntiAlias = false
@@ -238,31 +255,7 @@ class EditorSliderPreviewView @JvmOverloads constructor(
                     }
                 }
                 canvas.drawRect(left, top, left + gridSize, top + gridSize, contrastRingPaint)
-                canvas.drawText("马赛克 ${effectLevel} 级", cx, h - 12f * density, labelPaint)
-            }
-
-            PreviewMode.BLUR_LEVEL -> {
-                val iconCy = cy - 8f * density
-                val maxR = 26f * density
-                val innerR = max(5f * density, maxR * (0.28f + effectLevel * 0.13f))
-                shapePaint.reset()
-                shapePaint.isAntiAlias = true
-                shapePaint.style = Paint.Style.FILL
-                shapePaint.shader = RadialGradient(
-                    cx,
-                    iconCy,
-                    innerR,
-                    intArrayOf(
-                        Color.argb(235, 47, 124, 246),
-                        Color.argb(145, 47, 124, 246),
-                        Color.argb(0, 47, 124, 246)
-                    ),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(cx, iconCy, innerR, shapePaint)
-                shapePaint.shader = null
-                canvas.drawText("模糊 ${effectLevel} 级", cx, h - 12f * density, labelPaint)
+                canvas.drawText("马赛克 ${mosaicLevel} 级", cx, h - 12f * density, labelPaint)
             }
         }
     }

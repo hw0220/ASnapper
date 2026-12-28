@@ -4,17 +4,17 @@
     android:id="@+id/editorRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0F17"
+    android:background="#000000"
     android:orientation="vertical">
 
-    <!-- Top minimal action bar (Close / Undo / Redo  |  OCR / Share / Copy / Save) -->
+    <!-- Top minimal action bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:background="#141923"
+        android:background="#0B0D12"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
+        android:paddingHorizontal="6dp">
 
         <LinearLayout
             android:id="@+id/btnCancel"
@@ -22,9 +22,9 @@
             android:layout_height="46dp"
             android:contentDescription="关闭"
             android:gravity="center"
-            android:minWidth="42dp"
+            android:minWidth="38dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -39,7 +39,7 @@
                 android:maxLines="1"
                 android:text="关闭"
                 android:textColor="#E2E8F0"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -48,9 +48,9 @@
             android:layout_height="46dp"
             android:contentDescription="撤销"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -65,7 +65,7 @@
                 android:maxLines="1"
                 android:text="撤销"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -74,9 +74,9 @@
             android:layout_height="46dp"
             android:contentDescription="重做"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -91,7 +91,7 @@
                 android:maxLines="1"
                 android:text="重做"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <View
@@ -105,9 +105,9 @@
             android:layout_height="46dp"
             android:contentDescription="提字"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -122,7 +122,7 @@
                 android:maxLines="1"
                 android:text="提字"
                 android:textColor="#34D399"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -131,9 +131,9 @@
             android:layout_height="46dp"
             android:contentDescription="分享"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -148,7 +148,7 @@
                 android:maxLines="1"
                 android:text="分享"
                 android:textColor="#38BDF8"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -157,9 +157,9 @@
             android:layout_height="46dp"
             android:contentDescription="复制"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -174,7 +174,7 @@
                 android:maxLines="1"
                 android:text="复制"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -183,9 +183,9 @@
             android:layout_height="46dp"
             android:contentDescription="保存"
             android:gravity="center"
-            android:minWidth="40dp"
+            android:minWidth="36dp"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="5dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -200,7 +200,35 @@
                 android:maxLines="1"
                 android:text="保存"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnDonePin"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_wecom_cta"
+            android:contentDescription="贴图"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:src="@drawable/ic_menu_pin"
+                app:tint="#FFFFFF" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:maxLines="1"
+                android:text="贴图"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
@@ -208,7 +236,8 @@
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:background="#000000">
 
         <com.asnapper.app.editor.AnnotationCanvasView
             android:id="@+id/canvasView"
@@ -224,333 +253,38 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom Enterprise WeChat (WeCom) floating two-tier control dock -->
+    <!-- Bottom pure-black two-row collapsible minimalist control area -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="10dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="10dp"
-        android:background="@drawable/bg_wecom_dock"
-        android:elevation="10dp"
+        android:background="#000000"
         android:orientation="vertical"
-        android:paddingTop="10dp"
-        android:paddingBottom="8dp">
+        android:paddingTop="4dp"
+        android:paddingBottom="12dp">
 
-        <!-- Contextual Sub-bar 1A: Shape mode pills (visible only for SHAPE tool) -->
+        <!-- Row 1: Unified shared Color + Stroke aggregate / inline expanded row -->
         <LinearLayout
-            android:id="@+id/shapeModeRow"
+            android:id="@+id/upperAttrRow"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:layout_height="56dp"
+            android:gravity="center"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
+            android:paddingHorizontal="16dp" />
 
-            <LinearLayout
-                android:id="@+id/btnShapeRectOutline"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp">
-
-                <ImageView
-                    android:id="@+id/ivShapeRectOutline"
-                    android:layout_width="15dp"
-                    android:layout_height="15dp"
-                    android:src="@drawable/ic_tool_rect"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:id="@+id/tvShapeRectOutline"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:maxLines="1"
-                    android:text="空心框"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/btnShapeRectFill"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp">
-
-                <ImageView
-                    android:id="@+id/ivShapeRectFill"
-                    android:layout_width="15dp"
-                    android:layout_height="15dp"
-                    android:src="@drawable/ic_tool_rect_fill"
-                    app:tint="#CBD5E1" />
-
-                <TextView
-                    android:id="@+id/tvShapeRectFill"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:maxLines="1"
-                    android:text="实心填充框"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/btnShapeOval"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp">
-
-                <ImageView
-                    android:id="@+id/ivShapeOval"
-                    android:layout_width="15dp"
-                    android:layout_height="15dp"
-                    android:src="@drawable/ic_tool_oval"
-                    app:tint="#CBD5E1" />
-
-                <TextView
-                    android:id="@+id/tvShapeOval"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:maxLines="1"
-                    android:text="圆圈"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Contextual Sub-bar 1B: Text options (visible only for TEXT tool) -->
-        <LinearLayout
-            android:id="@+id/textOptionRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/btnTextBgToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="文字底色：开"
-                android:textColor="#FFFFFF"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="支持拖动移动 · 右下角拖动缩放"
-                android:textColor="#94A3B8"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <!-- Contextual Sub-bar 1C: Numbering callout info (visible only for NUMBER tool) -->
-        <LinearLayout
-            android:id="@+id/numberOptionRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/tvNextNumberPreview"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="下一序号：1"
-                android:textColor="#FFFFFF"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="点击画面自动递增编号 · 支持拖动移动"
-                android:textColor="#94A3B8"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <!-- Contextual Sub-bar 2A: Colors + thickness/size slider (for PEN/ARROW/SHAPE/TEXT/NUMBER) -->
-        <LinearLayout
-            android:id="@+id/colorAndStrokeRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingBottom="9dp">
-
-            <LinearLayout
-                android:id="@+id/colorContainer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-
-            <View
-                android:layout_width="1dp"
-                android:layout_height="18dp"
-                android:layout_marginHorizontal="6dp"
-                android:background="#26FFFFFF" />
-
-            <TextView
-                android:id="@+id/tvSeekLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="粗细"
-                android:textColor="#94A3B8"
-                android:textSize="11.5sp" />
-
-            <SeekBar
-                android:id="@+id/seekStroke"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:max="20"
-                android:progress="5" />
-        </LinearLayout>
-
-        <!-- Contextual Sub-bar 2B: Mosaic / Blur segmented toggle + 1-5 level dots (visible only for MOSAIC tool) -->
-        <LinearLayout
-            android:id="@+id/mosaicSubRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingBottom="9dp"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:id="@+id/mosaicSegmentBox"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="2dp">
-
-                <TextView
-                    android:id="@+id/btnMosaicPixel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:paddingHorizontal="11dp"
-                    android:text="马赛克"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnMosaicBlur"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:paddingHorizontal="11dp"
-                    android:text="模糊"
-                    android:textColor="#94A3B8"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:text="等级"
-                android:textColor="#94A3B8"
-                android:textSize="11.5sp" />
-
-            <LinearLayout
-                android:id="@+id/mosaicLevelContainer"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </LinearLayout>
-
-        <!-- Subtle horizontal divider -->
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginHorizontal="10dp"
             android:background="#1AFFFFFF" />
 
-        <!-- Lower Primary Toolbar Row: 6 WeCom tools + right WeCom Blue Pin CTA -->
+        <!-- Row 2: 6 circular dark-gray tool buttons / inline horizontal tool expansion zone -->
         <LinearLayout
+            android:id="@+id/bottomToolRow"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="70dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="8dp"
-            android:paddingTop="8dp">
-
-            <LinearLayout
-                android:id="@+id/toolContainer"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-
-            <LinearLayout
-                android:id="@+id/btnDonePin"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_wecom_cta"
-                android:contentDescription="贴图"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="13dp">
-
-                <ImageView
-                    android:layout_width="15dp"
-                    android:layout_height="15dp"
-                    android:src="@drawable/ic_menu_pin"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:maxLines="1"
-                    android:text="贴图"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
+            android:paddingHorizontal="12dp"
+            android:paddingTop="6dp" />
     </LinearLayout>
 
 </LinearLayout>

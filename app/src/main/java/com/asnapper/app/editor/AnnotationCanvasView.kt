@@ -28,12 +28,14 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Enterprise WeChat (WeCom) inspired interactive annotation canvas:
- *  - 6 streamlined tools: PEN, ARROW, SHAPE (outline rect / filled rect / oval), TEXT, NUMBER, MOSAIC (pixel / blur)
- *  - Drag-to-move for PEN, ARROW, SHAPE, TEXT, and NUMBER (excluded for MOSAIC / BLUR)
- *  - Bottom-right drag handle on TEXT annotations for smooth scaling
- *  - Two-finger pinch-to-zoom (1x..5x) and pan
- *  - Double-tap outside editable image area to trigger Undo
+ * Minimalist interactive annotation canvas supporting:
+ *  - ARROW: solid filled arrow or hollow outlined arrow (movable)
+ *  - SHAPE: rectangle or circle/oval, with fill toggle applying to BOTH (movable)
+ *  - PEN: normal pen (movable) or highlighter with 3 opacity levels (non-movable)
+ *  - TEXT: optional pure white outer glyph stroke (movable + bottom-right drag-to-scale handle)
+ *  - MOSAIC: box-drag selection with translucent gray marquee; releases into 1-5 level pixel mosaic (non-movable, no blur)
+ *  - NUMBER: auto-incrementing numbered callout badges ①②③ (movable)
+ *  - Two-finger pinch-to-zoom (1x..5x) & pan, double-tap outside editable area -> Undo
  */
 class AnnotationCanvasView @JvmOverloads constructor(
     context: Context,
@@ -41,32 +43,32 @@ class AnnotationCanvasView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     enum class Tool {
-        PEN, ARROW, SHAPE, TEXT, NUMBER, MOSAIC
+        ARROW, SHAPE, PEN, TEXT, MOSAIC, NUMBER
     }
 
-    enum class ShapeMode {
-        RECT_OUTLINE, RECT_FILL, OVAL
+    enum class ArrowStyle {
+        SOLID, HOLLOW
     }
 
-    enum class MosaicMode {
-        PIXEL, BLUR
+    enum class ShapeKind {
+        RECT, OVAL
+    }
+
+    enum class PenMode {
+        NORMAL, HIGHLIGHTER
     }
 
     sealed class Action {
         data class PenStroke(
+            val penMode: PenMode,
             val points: MutableList<PointF>,
             val color: Int,
-            val strokeWidthBmp: Float
-        ) : Action()
-
-        data class EffectStroke(
-            val mode: MosaicMode,
-            val points: MutableList<PointF>,
             val strokeWidthBmp: Float,
-            val level: Int
+            val alpha: Int = 255
         ) : Action()
 
         data class Arrow(
+            val style: ArrowStyle,
             val start: PointF,
             var end: PointF,
             val color: Int,
@@ -74,7 +76,8 @@ class AnnotationCanvasView @JvmOverloads constructor(
         ) : Action()
 
         data class Shape(
-            val shapeMode: ShapeMode,
+            val kind: ShapeKind,
+            val filled: Boolean,
             val start: PointF,
             var end: PointF,
             val color: Int,
@@ -86,7 +89,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
             val position: PointF,
             val color: Int,
             var textSizeBmp: Float,
-            var hasBackground: Boolean
+            var hasWhiteStroke: Boolean
+        ) : Action()
+
+        data class MosaicRect(
+            val start: PointF,
+            var end: PointF,
+            val level: Int
         ) : Action()
 
         data class NumberBadge(
@@ -113,39 +122,47 @@ class AnnotationCanvasView @JvmOverloads constructor(
         NONE, DRAW, MOVE_ACTION, RESIZE_TEXT, ZOOM_PAN, OUTSIDE
     }
 
-    var currentTool: Tool = Tool.PEN
+    var currentTool: Tool = Tool.ARROW
         set(value) {
             field = value
-            if (!isToolMovable(value)) {
+            if (!isCurrentToolMovable()) {
                 selectedAction = null
                 invalidate()
             }
         }
-    var currentColor: Int = Color.parseColor("#EF4444")
-    var strokeScale: Float = 1.0f // 0.5 .. 2.5
-    var shapeMode: ShapeMode = ShapeMode.RECT_OUTLINE
-    var mosaicMode: MosaicMode = MosaicMode.PIXEL
-    var mosaicLevel: Int = DEFAULT_EFFECT_LEVEL // 1 .. 5
-    var blurLevel: Int = DEFAULT_EFFECT_LEVEL   // 1 .. 5
-    var textBackgroundEnabled: Boolean = true
+    var currentColor: Int = Color.parseColor("#F43F3E")
+    var strokeLevel: Int = DEFAULT_STROKE_LEVEL // 1 .. 5
+    var arrowStyle: ArrowStyle = ArrowStyle.SOLID
+    var shapeKind: ShapeKind = ShapeKind.RECT
+    var shapeFilled: Boolean = false
+    var penMode: PenMode = PenMode.NORMAL
+        set(value) {
+            field = value
+            if (!isCurrentToolMovable()) {
+                selectedAction = null
+                invalidate()
+            }
+        }
+    var highlighterAlphaLevel: Int = 2 // 1=淡, 2=中, 3=浓
+    var textWhiteStrokeEnabled: Boolean = true
         set(value) {
             field = value
             val sel = selectedAction as? Action.TextLabel
             if (sel != null) {
-                sel.hasBackground = value
+                sel.hasWhiteStroke = value
                 invalidate()
             }
         }
+    var mosaicLevel: Int = DEFAULT_MOSAIC_LEVEL // 1 .. 5
 
     var onHistoryChanged: (() -> Unit)? = null
     var onRequestTextInput: ((PointF) -> Unit)? = null
     var onOutsideDoubleTapUndo: ((Boolean) -> Unit)? = null
+    var onCanvasTouchStart: (() -> Unit)? = null
 
     private var baseBitmap: Bitmap? = null
     private val mosaicBitmaps = mutableMapOf<Int, Bitmap>()
     private val mosaicShaders = mutableMapOf<Int, BitmapShader>()
-    private val blurBitmaps = mutableMapOf<Int, Bitmap>()
-    private val blurShaders = mutableMapOf<Int, BitmapShader>()
 
     private var baseScale: Float = 1f
     private var baseLeft: Float = 0f
@@ -189,14 +206,21 @@ class AnnotationCanvasView @JvmOverloads constructor(
     }
 
     private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
         style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         typeface = Typeface.DEFAULT_BOLD
     }
 
-    private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 15, 23, 42)
+    private val mosaicPreviewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 148, 163, 184)
         style = Paint.Style.FILL
+    }
+
+    private val mosaicPreviewBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(215, 226, 232, 240)
+        style = Paint.Style.STROKE
     }
 
     private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -205,7 +229,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
     }
 
     private val imageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(56, 255, 255, 255)
+        color = Color.argb(52, 255, 255, 255)
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
     }
@@ -281,7 +305,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
     )
 
     fun setBitmap(bitmap: Bitmap) {
-        releaseEffectBitmaps()
+        releaseMosaicBitmaps()
         baseBitmap = bitmap
         actions.clear()
         undoStack.clear()
@@ -292,23 +316,19 @@ class AnnotationCanvasView @JvmOverloads constructor(
         userPanX = 0f
         userPanY = 0f
         getMosaicShader(mosaicLevel)
-        getBlurShader(blurLevel)
         updateBaseTransform()
         invalidate()
         onHistoryChanged?.invoke()
     }
 
-    private fun releaseEffectBitmaps() {
+    private fun releaseMosaicBitmaps() {
         mosaicBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
         mosaicBitmaps.clear()
         mosaicShaders.clear()
-        blurBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
-        blurBitmaps.clear()
-        blurShaders.clear()
     }
 
     private fun getMosaicShader(level: Int): BitmapShader? {
-        val clamped = level.coerceIn(MIN_EFFECT_LEVEL, MAX_EFFECT_LEVEL)
+        val clamped = level.coerceIn(MIN_LEVEL, MAX_LEVEL)
         mosaicShaders[clamped]?.let { return it }
         val src = baseBitmap ?: return null
         val w = src.width.coerceAtLeast(1)
@@ -332,45 +352,18 @@ class AnnotationCanvasView @JvmOverloads constructor(
         return shader
     }
 
-    private fun getBlurShader(level: Int): BitmapShader? {
-        val clamped = level.coerceIn(MIN_EFFECT_LEVEL, MAX_EFFECT_LEVEL)
-        blurShaders[clamped]?.let { return it }
-        val src = baseBitmap ?: return null
-        val w = src.width.coerceAtLeast(1)
-        val h = src.height.coerceAtLeast(1)
-        val (div, passes) = when (clamped) {
-            1 -> 6 to 1
-            2 -> 10 to 2
-            3 -> 16 to 2
-            4 -> 24 to 3
-            else -> 36 to 3
-        }
-        var current = Bitmap.createScaledBitmap(
-            src,
-            (w / div).coerceAtLeast(4),
-            (h / div).coerceAtLeast(4),
-            true
-        )
-        repeat(passes - 1) {
-            val nextW = (current.width * 2 / 3).coerceAtLeast(3)
-            val nextH = (current.height * 2 / 3).coerceAtLeast(3)
-            val down = Bitmap.createScaledBitmap(current, nextW, nextH, true)
-            if (down !== current) current.recycle()
-            val up = Bitmap.createScaledBitmap(
-                down,
-                (w / div).coerceAtLeast(4),
-                (h / div).coerceAtLeast(4),
-                true
-            )
-            if (up !== down) down.recycle()
-            current = up
-        }
-        val full = Bitmap.createScaledBitmap(current, w, h, true)
-        if (current !== full) current.recycle()
-        val shader = BitmapShader(full, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        blurBitmaps[clamped] = full
-        blurShaders[clamped] = shader
-        return shader
+    fun strokeScaleForLevel(level: Int = strokeLevel): Float = when (level.coerceIn(MIN_LEVEL, MAX_LEVEL)) {
+        1 -> 0.55f
+        2 -> 0.90f
+        3 -> 1.30f
+        4 -> 1.80f
+        else -> 2.40f
+    }
+
+    fun highlighterAlphaForLevel(level: Int = highlighterAlphaLevel): Int = when (level.coerceIn(1, 3)) {
+        1 -> 72
+        2 -> 120
+        else -> 178
     }
 
     fun getNextNumber(): Int {
@@ -380,13 +373,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
     fun addTextAnnotation(text: String, bmpPoint: PointF) {
         val bmp = baseBitmap ?: return
-        val baseSize = max(28f, min(bmp.width, bmp.height) * 0.042f) * strokeScale
+        val baseSize = max(28f, min(bmp.width, bmp.height) * 0.042f) * strokeScaleForLevel()
         val label = Action.TextLabel(
             text = text,
             position = PointF(bmpPoint.x, bmpPoint.y),
             color = currentColor,
             textSizeBmp = baseSize,
-            hasBackground = textBackgroundEnabled
+            hasWhiteStroke = textWhiteStrokeEnabled
         )
         actions.add(label)
         undoStack.add(HistoryOp.Add(label))
@@ -398,7 +391,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
     private fun addNumberBadge(bmpPoint: PointF) {
         val bmp = baseBitmap ?: return
-        val radius = max(20f, min(bmp.width, bmp.height) * 0.028f) * strokeScale
+        val radius = max(20f, min(bmp.width, bmp.height) * 0.028f) * strokeScaleForLevel()
         val badge = Action.NumberBadge(
             number = getNextNumber(),
             center = PointF(bmpPoint.x, bmpPoint.y),
@@ -469,7 +462,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         val src = baseBitmap ?: return null
         val out = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
-        actions.forEach { drawActionOnBitmapCanvas(canvas, it) }
+        actions.forEach { drawActionOnBitmapCanvas(canvas, it, isActivePreview = false) }
         return out
     }
 
@@ -549,15 +542,25 @@ class AnnotationCanvasView @JvmOverloads constructor(
     private fun baseStrokeWidthInBitmap(): Float {
         val bmp = baseBitmap ?: return 10f
         val unit = max(6f, min(bmp.width, bmp.height) * 0.009f)
-        return when (currentTool) {
-            Tool.MOSAIC -> unit * 4.4f
-            else -> unit * strokeScale
+        val scale = strokeScaleForLevel()
+        return if (currentTool == Tool.PEN && penMode == PenMode.HIGHLIGHTER) {
+            unit * 3.0f * scale
+        } else {
+            unit * scale
         }
     }
 
-    private fun isToolMovable(tool: Tool): Boolean = tool != Tool.MOSAIC
+    private fun isCurrentToolMovable(): Boolean {
+        if (currentTool == Tool.MOSAIC) return false
+        if (currentTool == Tool.PEN && penMode == PenMode.HIGHLIGHTER) return false
+        return true
+    }
 
-    private fun isActionMovable(action: Action): Boolean = action !is Action.EffectStroke
+    private fun isActionMovable(action: Action): Boolean = when (action) {
+        is Action.MosaicRect -> false
+        is Action.PenStroke -> action.penMode == PenMode.NORMAL
+        else -> true
+    }
 
     private fun translateAction(action: Action, dx: Float, dy: Float) {
         when (action) {
@@ -567,7 +570,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
                     p.y += dy
                 }
             }
-            is Action.EffectStroke -> Unit
             is Action.Arrow -> {
                 action.start.x += dx
                 action.start.y += dy
@@ -588,6 +590,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 action.center.x += dx
                 action.center.y += dy
             }
+            is Action.MosaicRect -> Unit
         }
     }
 
@@ -598,8 +601,8 @@ class AnnotationCanvasView @JvmOverloads constructor(
         drawPaint.typeface = Typeface.DEFAULT_BOLD
         val textW = drawPaint.measureText(label.text)
         val fm = drawPaint.fontMetrics
-        val padX = label.textSizeBmp * 0.35f
-        val padY = label.textSizeBmp * 0.22f
+        val padX = label.textSizeBmp * 0.24f
+        val padY = label.textSizeBmp * 0.16f
         return RectF(
             label.position.x - padX,
             label.position.y + fm.ascent - padY,
@@ -625,9 +628,8 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 val half = action.strokeWidthBmp / 2f
                 RectF(minX - half, minY - half, maxX + half, maxY + half)
             }
-            is Action.EffectStroke -> null
             is Action.Arrow -> {
-                val half = action.strokeWidthBmp
+                val half = action.strokeWidthBmp * 1.4f
                 RectF(
                     min(action.start.x, action.end.x) - half,
                     min(action.start.y, action.end.y) - half,
@@ -636,7 +638,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 )
             }
             is Action.Shape -> {
-                val half = if (action.shapeMode == ShapeMode.RECT_FILL) 0f else action.strokeWidthBmp / 2f
+                val half = if (action.filled) 0f else action.strokeWidthBmp / 2f
                 RectF(
                     min(action.start.x, action.end.x) - half,
                     min(action.start.y, action.end.y) - half,
@@ -651,6 +653,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 action.center.x + action.radiusBmp,
                 action.center.y + action.radiusBmp
             )
+            is Action.MosaicRect -> null
         }
     }
 
@@ -711,7 +714,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 dist <= action.radiusBmp + hitSlopBmp * 0.65f
             }
             is Action.Arrow -> {
-                val tol = max(hitSlopBmp, action.strokeWidthBmp * 0.7f)
+                val tol = max(hitSlopBmp, action.strokeWidthBmp * 1.1f)
                 distancePointToSegment(pt.x, pt.y, action.start.x, action.start.y, action.end.x, action.end.y) <= tol
             }
             is Action.Shape -> {
@@ -722,20 +725,16 @@ class AnnotationCanvasView @JvmOverloads constructor(
                     max(action.start.y, action.end.y)
                 )
                 val tol = max(hitSlopBmp, action.strokeWidthBmp * 0.65f)
-                when (action.shapeMode) {
-                    ShapeMode.RECT_FILL -> {
-                        val outer = RectF(rect).apply { inset(-tol * 0.6f, -tol * 0.6f) }
-                        outer.contains(pt.x, pt.y)
-                    }
-                    ShapeMode.RECT_OUTLINE -> {
+                when (action.kind) {
+                    ShapeKind.RECT -> {
                         val outer = RectF(rect).apply { inset(-tol, -tol) }
                         if (!outer.contains(pt.x, pt.y)) return false
-                        if (isSelected) return true
+                        if (action.filled || isSelected) return true
                         val inner = RectF(rect).apply { inset(tol, tol) }
                         if (inner.width() <= 0f || inner.height() <= 0f) return true
                         !inner.contains(pt.x, pt.y)
                     }
-                    ShapeMode.OVAL -> {
+                    ShapeKind.OVAL -> {
                         val rx = (rect.width() / 2f).coerceAtLeast(1f)
                         val ry = (rect.height() / 2f).coerceAtLeast(1f)
                         val cx = rect.centerX()
@@ -743,7 +742,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                         val nx = (pt.x - cx) / (rx + tol)
                         val ny = (pt.y - cy) / (ry + tol)
                         if (nx * nx + ny * ny > 1f) return false
-                        if (isSelected) return true
+                        if (action.filled || isSelected) return true
                         val irx = (rx - tol).coerceAtLeast(0f)
                         val iry = (ry - tol).coerceAtLeast(0f)
                         if (irx <= 1f || iry <= 1f) return true
@@ -754,7 +753,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
             }
             is Action.PenStroke -> {
-                if (action.points.isEmpty()) return false
+                if (action.penMode != PenMode.NORMAL || action.points.isEmpty()) return false
                 val tol = max(hitSlopBmp, action.strokeWidthBmp * 0.65f)
                 if (action.points.size == 1) {
                     val p = action.points[0]
@@ -769,7 +768,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
                 false
             }
-            is Action.EffectStroke -> false
+            is Action.MosaicRect -> false
         }
     }
 
@@ -803,15 +802,14 @@ class AnnotationCanvasView @JvmOverloads constructor(
         canvas.drawBitmap(bmp, 0f, 0f, null)
 
         for (action in actions) {
-            drawActionOnBitmapCanvas(canvas, action)
+            drawActionOnBitmapCanvas(canvas, action, isActivePreview = false)
         }
-        activeAction?.let { drawActionOnBitmapCanvas(canvas, it) }
+        activeAction?.let { drawActionOnBitmapCanvas(canvas, it, isActivePreview = true) }
         canvas.restore()
 
-        // Subtle boundary frame separating editable image area from outer double-tap undo zone
         canvas.drawRect(imageDisplayRect, imageBorderPaint)
 
-        // Selection frame for movable non-text selected item
+        // Dashed selection frame for movable non-text selected item
         val sel = selectedAction
         if (sel != null && sel !is Action.TextLabel && actions.contains(sel)) {
             getActionBoundsBmp(sel)?.let { bmpBounds ->
@@ -822,7 +820,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
             }
         }
 
-        // Draw bottom-right resize handles for text annotations (visible during editing only)
+        // Bottom-right resize handles for text annotations (visible during editing only)
         val viewRect = RectF()
         for (action in actions) {
             if (action is Action.TextLabel) {
@@ -872,7 +870,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         return path
     }
 
-    private fun drawActionOnBitmapCanvas(canvas: Canvas, action: Action) {
+    private fun drawActionOnBitmapCanvas(canvas: Canvas, action: Action, isActivePreview: Boolean) {
         when (action) {
             is Action.PenStroke -> {
                 if (action.points.isEmpty()) return
@@ -883,27 +881,12 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 drawPaint.strokeJoin = Paint.Join.ROUND
                 drawPaint.strokeWidth = action.strokeWidthBmp
                 drawPaint.color = action.color
+                drawPaint.alpha = action.alpha
                 canvas.drawPath(drawPolylinePath(action.points), drawPaint)
-            }
-
-            is Action.EffectStroke -> {
-                if (action.points.isEmpty()) return
-                drawPaint.reset()
-                drawPaint.isAntiAlias = true
-                drawPaint.style = Paint.Style.STROKE
-                drawPaint.strokeCap = Paint.Cap.ROUND
-                drawPaint.strokeJoin = Paint.Join.ROUND
-                drawPaint.strokeWidth = action.strokeWidthBmp
-                drawPaint.shader = when (action.mode) {
-                    MosaicMode.PIXEL -> getMosaicShader(action.level)
-                    MosaicMode.BLUR -> getBlurShader(action.level)
-                }
-                canvas.drawPath(drawPolylinePath(action.points), drawPaint)
-                drawPaint.shader = null
             }
 
             is Action.Arrow -> {
-                drawArrow(canvas, action.start, action.end, action.strokeWidthBmp, action.color)
+                drawArrow(canvas, action.style, action.start, action.end, action.strokeWidthBmp, action.color)
             }
 
             is Action.Shape -> {
@@ -913,6 +896,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 drawPaint.strokeJoin = Paint.Join.ROUND
                 drawPaint.strokeWidth = action.strokeWidthBmp
                 drawPaint.color = action.color
+                drawPaint.style = if (action.filled) Paint.Style.FILL else Paint.Style.STROKE
 
                 val rect = RectF(
                     min(action.start.x, action.end.x),
@@ -920,19 +904,9 @@ class AnnotationCanvasView @JvmOverloads constructor(
                     max(action.start.x, action.end.x),
                     max(action.start.y, action.end.y)
                 )
-                when (action.shapeMode) {
-                    ShapeMode.RECT_OUTLINE -> {
-                        drawPaint.style = Paint.Style.STROKE
-                        canvas.drawRect(rect, drawPaint)
-                    }
-                    ShapeMode.RECT_FILL -> {
-                        drawPaint.style = Paint.Style.FILL
-                        canvas.drawRect(rect, drawPaint)
-                    }
-                    ShapeMode.OVAL -> {
-                        drawPaint.style = Paint.Style.STROKE
-                        canvas.drawOval(rect, drawPaint)
-                    }
+                when (action.kind) {
+                    ShapeKind.RECT -> canvas.drawRect(rect, drawPaint)
+                    ShapeKind.OVAL -> canvas.drawOval(rect, drawPaint)
                 }
             }
 
@@ -944,25 +918,38 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 drawPaint.typeface = Typeface.DEFAULT_BOLD
                 drawPaint.style = Paint.Style.FILL
 
-                if (action.hasBackground) {
-                    val textW = drawPaint.measureText(action.text)
-                    val fm = drawPaint.fontMetrics
-                    val padX = action.textSizeBmp * 0.35f
-                    val padY = action.textSizeBmp * 0.22f
-                    val bgRect = RectF(
-                        action.position.x - padX,
-                        action.position.y + fm.ascent - padY,
-                        action.position.x + textW + padX,
-                        action.position.y + fm.descent + padY
-                    )
-                    canvas.drawRoundRect(bgRect, action.textSizeBmp * 0.25f, action.textSizeBmp * 0.25f, textBgPaint)
-                } else {
+                if (action.hasWhiteStroke) {
+                    // Pure white outer contour tracing every character's glyph outline
                     textOutlinePaint.textSize = action.textSizeBmp
-                    textOutlinePaint.strokeWidth = max(2f, action.textSizeBmp * 0.10f)
-                    textOutlinePaint.color = if (isLightColor(action.color)) Color.argb(200, 15, 23, 42) else Color.argb(200, 255, 255, 255)
+                    textOutlinePaint.strokeWidth = max(4f, action.textSizeBmp * 0.16f)
+                    textOutlinePaint.color = Color.WHITE
                     canvas.drawText(action.text, action.position.x, action.position.y, textOutlinePaint)
                 }
                 canvas.drawText(action.text, action.position.x, action.position.y, drawPaint)
+            }
+
+            is Action.MosaicRect -> {
+                val rect = RectF(
+                    min(action.start.x, action.end.x),
+                    min(action.start.y, action.end.y),
+                    max(action.start.x, action.end.x),
+                    max(action.start.y, action.end.y)
+                )
+                if (rect.width() <= 1f || rect.height() <= 1f) return
+                if (isActivePreview) {
+                    // Translucent gray selection box while dragging mosaic region
+                    val totalScale = (baseScale * userZoom).coerceAtLeast(0.05f)
+                    mosaicPreviewBorderPaint.strokeWidth = (1.5f * density) / totalScale
+                    canvas.drawRect(rect, mosaicPreviewFillPaint)
+                    canvas.drawRect(rect, mosaicPreviewBorderPaint)
+                } else {
+                    drawPaint.reset()
+                    drawPaint.isAntiAlias = false
+                    drawPaint.style = Paint.Style.FILL
+                    drawPaint.shader = getMosaicShader(action.level)
+                    canvas.drawRect(rect, drawPaint)
+                    drawPaint.shader = null
+                }
             }
 
             is Action.NumberBadge -> {
@@ -994,32 +981,64 @@ class AnnotationCanvasView @JvmOverloads constructor(
         return luminance > 0.72
     }
 
-    private fun drawArrow(canvas: Canvas, start: PointF, end: PointF, strokeWidth: Float, color: Int) {
+    /**
+     * Draws a clean tapered arrow polygon from [start] to [end].
+     *  - [ArrowStyle.SOLID]: filled solid arrow
+     *  - [ArrowStyle.HOLLOW]: hollow outlined arrow polygon (no intersecting interior strokes)
+     */
+    private fun drawArrow(
+        canvas: Canvas,
+        style: ArrowStyle,
+        start: PointF,
+        end: PointF,
+        strokeWidth: Float,
+        color: Int
+    ) {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (len < 4f) return
+
+        val ux = dx / len
+        val uy = dy / len
+        val px = -uy
+        val py = ux
+
+        val headLen = min(len * 0.58f, max(strokeWidth * 4.2f, 28f))
+        val headHalfW = headLen * 0.52f
+        val neckHalfW = max(strokeWidth * 0.62f, headHalfW * 0.34f)
+        val tailHalfW = max(strokeWidth * 0.22f, 1.5f)
+
+        val neckX = end.x - ux * (headLen * 0.78f)
+        val neckY = end.y - uy * (headLen * 0.78f)
+        val barbBaseX = end.x - ux * headLen
+        val barbBaseY = end.y - uy * headLen
+
+        val arrowPath = Path().apply {
+            moveTo(start.x + px * tailHalfW, start.y + py * tailHalfW)
+            lineTo(neckX + px * neckHalfW, neckY + py * neckHalfW)
+            lineTo(barbBaseX + px * headHalfW, barbBaseY + py * headHalfW)
+            lineTo(end.x, end.y)
+            lineTo(barbBaseX - px * headHalfW, barbBaseY - py * headHalfW)
+            lineTo(neckX - px * neckHalfW, neckY - py * neckHalfW)
+            lineTo(start.x - px * tailHalfW, start.y - py * tailHalfW)
+            close()
+        }
+
         drawPaint.reset()
         drawPaint.isAntiAlias = true
         drawPaint.color = color
-        drawPaint.strokeWidth = strokeWidth
-        drawPaint.style = Paint.Style.STROKE
+        drawPaint.strokeJoin = Paint.Join.ROUND
         drawPaint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLine(start.x, start.y, end.x, end.y, drawPaint)
 
-        val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
-        val headLength = max(strokeWidth * 4.2f, 26f)
-        val spread = Math.toRadians(28.0)
-
-        val x1 = (end.x - headLength * cos(angle - spread)).toFloat()
-        val y1 = (end.y - headLength * sin(angle - spread)).toFloat()
-        val x2 = (end.x - headLength * cos(angle + spread)).toFloat()
-        val y2 = (end.y - headLength * sin(angle + spread)).toFloat()
-
-        val headPath = Path().apply {
-            moveTo(end.x, end.y)
-            lineTo(x1, y1)
-            lineTo(x2, y2)
-            close()
+        if (style == ArrowStyle.SOLID) {
+            drawPaint.style = Paint.Style.FILL
+            canvas.drawPath(arrowPath, drawPaint)
+        } else {
+            drawPaint.style = Paint.Style.STROKE
+            drawPaint.strokeWidth = max(2.5f, strokeWidth * 0.42f)
+            canvas.drawPath(arrowPath, drawPaint)
         }
-        drawPaint.style = Paint.Style.FILL
-        canvas.drawPath(headPath, drawPaint)
     }
 
     private fun cancelActiveSingleFingerOperation() {
@@ -1086,12 +1105,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_DOWN -> {
+                onCanvasTouchStart?.invoke()
                 isPanFocusValid = false
                 val vx = event.x
                 val vy = event.y
 
                 // 1. Text bottom-right resize handle
-                if (isToolMovable(currentTool)) {
+                if (isCurrentToolMovable()) {
                     val resizeTarget = hitTestTextResizeHandle(vx, vy)
                     if (resizeTarget != null) {
                         selectedAction = resizeTarget
@@ -1126,7 +1146,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 val pt = viewToBitmapPoint(vx, vy, clampToBitmap = true)
 
                 // 3. Hit-test existing movable annotations
-                if (isToolMovable(currentTool)) {
+                if (isCurrentToolMovable()) {
                     val hit = hitTestMovableAction(pt)
                     if (hit != null) {
                         selectedAction = hit
@@ -1158,13 +1178,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
                 val sw = baseStrokeWidthInBitmap()
                 activeAction = when (currentTool) {
-                    Tool.PEN -> Action.PenStroke(mutableListOf(pt), currentColor, sw)
-                    Tool.ARROW -> Action.Arrow(PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
-                    Tool.SHAPE -> Action.Shape(shapeMode, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
-                    Tool.MOSAIC -> {
-                        val lvl = if (mosaicMode == MosaicMode.PIXEL) mosaicLevel else blurLevel
-                        Action.EffectStroke(mosaicMode, mutableListOf(pt), sw, lvl)
+                    Tool.ARROW -> Action.Arrow(arrowStyle, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
+                    Tool.SHAPE -> Action.Shape(shapeKind, shapeFilled, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
+                    Tool.PEN -> {
+                        val alpha = if (penMode == PenMode.HIGHLIGHTER) highlighterAlphaForLevel() else 255
+                        Action.PenStroke(penMode, mutableListOf(pt), currentColor, sw, alpha)
                     }
+                    Tool.MOSAIC -> Action.MosaicRect(PointF(pt.x, pt.y), PointF(pt.x, pt.y), mosaicLevel)
                     Tool.TEXT, Tool.NUMBER -> null
                 }
                 mode = InteractionMode.DRAW
@@ -1229,15 +1249,15 @@ class AnnotationCanvasView @JvmOverloads constructor(
                                 act.points.add(pt)
                                 invalidate()
                             }
-                            is Action.EffectStroke -> {
-                                act.points.add(pt)
-                                invalidate()
-                            }
                             is Action.Arrow -> {
                                 act.end = pt
                                 invalidate()
                             }
                             is Action.Shape -> {
+                                act.end = pt
+                                invalidate()
+                            }
+                            is Action.MosaicRect -> {
                                 act.end = pt
                                 invalidate()
                             }
@@ -1254,11 +1274,19 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 when (mode) {
                     InteractionMode.DRAW -> {
                         activeAction?.let { act ->
-                            actions.add(act)
-                            undoStack.add(HistoryOp.Add(act))
-                            redoStack.clear()
-                            if (isActionMovable(act)) {
-                                selectedAction = act
+                            val shouldCommit = when (act) {
+                                is Action.MosaicRect -> abs(act.end.x - act.start.x) > 4f && abs(act.end.y - act.start.y) > 4f
+                                is Action.Arrow -> hypot((act.end.x - act.start.x).toDouble(), (act.end.y - act.start.y).toDouble()) > 6.0
+                                is Action.Shape -> abs(act.end.x - act.start.x) > 4f || abs(act.end.y - act.start.y) > 4f
+                                else -> true
+                            }
+                            if (shouldCommit) {
+                                actions.add(act)
+                                undoStack.add(HistoryOp.Add(act))
+                                redoStack.clear()
+                                if (isActionMovable(act)) {
+                                    selectedAction = act
+                                }
                             }
                             activeAction = null
                             invalidate()
@@ -1303,14 +1331,15 @@ class AnnotationCanvasView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        releaseEffectBitmaps()
+        releaseMosaicBitmaps()
         super.onDetachedFromWindow()
     }
 
     companion object {
-        const val MIN_EFFECT_LEVEL = 1
-        const val MAX_EFFECT_LEVEL = 5
-        const val DEFAULT_EFFECT_LEVEL = 3
+        const val MIN_LEVEL = 1
+        const val MAX_LEVEL = 5
+        const val DEFAULT_STROKE_LEVEL = 2
+        const val DEFAULT_MOSAIC_LEVEL = 3
         private const val MIN_ZOOM = 1.0f
         private const val MAX_ZOOM = 5.0f
     }
