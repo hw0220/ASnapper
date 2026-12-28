@@ -81,7 +81,7 @@ class CropSelectionView(
     private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3B82F6")
         style = Paint.Style.STROKE
-        strokeWidth = 4.5f * density
+        strokeWidth = 2.25f * density
         strokeCap = Paint.Cap.ROUND
     }
 
@@ -196,8 +196,8 @@ class CropSelectionView(
         // White border
         canvas.drawRect(r, borderPaint)
 
-        // Corner accent brackets
-        val len = min(22f * density, min(r.width(), r.height()) / 3f)
+        // Corner accent brackets (1/2 size & 1/2 line thickness)
+        val len = min(11f * density, min(r.width(), r.height()) / 6f)
         // Top-left
         canvas.drawLine(r.left, r.top, r.left + len, r.top, cornerPaint)
         canvas.drawLine(r.left, r.top, r.left, r.top + len, cornerPaint)

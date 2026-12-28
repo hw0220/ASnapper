@@ -36,7 +36,7 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(225, 255, 255, 255)
         style = Paint.Style.STROKE
-        strokeWidth = 6.2f * density
+        strokeWidth = 3.1f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -44,7 +44,7 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
     private val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3B82F6")
         style = Paint.Style.STROKE
-        strokeWidth = 4.0f * density
+        strokeWidth = 2.0f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -52,7 +52,7 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
     private val activeBluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#60A5FA")
         style = Paint.Style.STROKE
-        strokeWidth = 4.6f * density
+        strokeWidth = 2.3f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -60,7 +60,7 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
     private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#EF4444")
         style = Paint.Style.STROKE
-        strokeWidth = 4.0f * density
+        strokeWidth = 2.0f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -68,7 +68,7 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
     private val activeRedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F87171")
         style = Paint.Style.STROKE
-        strokeWidth = 4.6f * density
+        strokeWidth = 2.3f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -86,9 +86,9 @@ class CornerBracketsOverlayView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 4f || h <= 4f) return
 
-        // Flush on all 4 exact corners, matching CropSelectionView
-        val inset = 2.2f * density
-        val arm = min(20f * density, min(w, h) / 3.2f)
+        // Flush on all 4 exact corners, 1/2 size & 1/2 stroke thickness
+        val inset = 1.2f * density
+        val arm = min(10f * density, min(w, h) / 6.4f)
 
         // Top-Left
         drawCorner(canvas, Corner.TOP_LEFT, inset, inset + arm, inset, inset, inset + arm, inset)

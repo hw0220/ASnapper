@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -28,14 +27,13 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Minimalist interactive annotation canvas supporting:
- *  - ARROW: solid filled arrow or hollow outlined arrow (movable)
- *  - SHAPE: rectangle or circle/oval, with fill toggle applying to BOTH (movable)
- *  - PEN: normal pen (movable) or highlighter with 3 opacity levels (non-movable)
- *  - TEXT: optional pure white outer glyph stroke (movable + bottom-right drag-to-scale handle)
- *  - MOSAIC: box-drag selection with translucent gray marquee; releases into 1-5 level pixel mosaic (non-movable, no blur)
- *  - NUMBER: auto-incrementing numbered callout badges ①②③ (movable)
- *  - Two-finger pinch-to-zoom (1x..5x) & pan, double-tap outside editable area -> Undo
+ * Interactive annotation canvas supporting:
+ *  - ARROW (solid / hollow), SHAPE (rect / oval + shared fill), PEN (normal / 3-opacity highlighter),
+ *    TEXT (white outer glyph stroke + bottom-right drag-to-scale), MOSAIC (1-5 level box-drag), NUMBER (auto-increment + reset-to-1)
+ *  - 2nd Edit State: tapping an existing movable annotation shows a centered light-blue indicator line
+ *    (no dashed boxes), allows dragging, live color/stroke/expansion edits, and trash-can deletion.
+ *    Exits only when tapping blank/non-editable space, switching to another tool, or deleting.
+ *  - Two-finger pinch-to-zoom (1x..5x) & pan, double-tap outside editable area -> Undo.
  */
 class AnnotationCanvasView @JvmOverloads constructor(
     context: Context,
@@ -62,33 +60,37 @@ class AnnotationCanvasView @JvmOverloads constructor(
         data class PenStroke(
             val penMode: PenMode,
             val points: MutableList<PointF>,
-            val color: Int,
-            val strokeWidthBmp: Float,
+            var color: Int,
+            var strokeWidthBmp: Float,
+            var strokeLevel: Int,
             val alpha: Int = 255
         ) : Action()
 
         data class Arrow(
-            val style: ArrowStyle,
+            var style: ArrowStyle,
             val start: PointF,
             var end: PointF,
-            val color: Int,
-            val strokeWidthBmp: Float
+            var color: Int,
+            var strokeWidthBmp: Float,
+            var strokeLevel: Int
         ) : Action()
 
         data class Shape(
-            val kind: ShapeKind,
-            val filled: Boolean,
+            var kind: ShapeKind,
+            var filled: Boolean,
             val start: PointF,
             var end: PointF,
-            val color: Int,
-            val strokeWidthBmp: Float
+            var color: Int,
+            var strokeWidthBmp: Float,
+            var strokeLevel: Int
         ) : Action()
 
         data class TextLabel(
             val text: String,
             val position: PointF,
-            val color: Int,
+            var color: Int,
             var textSizeBmp: Float,
+            var strokeLevel: Int,
             var hasWhiteStroke: Boolean
         ) : Action()
 
@@ -101,14 +103,38 @@ class AnnotationCanvasView @JvmOverloads constructor(
         data class NumberBadge(
             val number: Int,
             val center: PointF,
-            val color: Int,
-            val radiusBmp: Float
+            var color: Int,
+            var radiusBmp: Float,
+            var strokeLevel: Int
         ) : Action()
     }
 
+    private data class ActionStyleSnapshot(
+        val color: Int = 0,
+        val sizeBmp: Float = 0f,
+        val strokeLevel: Int = DEFAULT_STROKE_LEVEL,
+        val arrowStyle: ArrowStyle = ArrowStyle.SOLID,
+        val shapeKind: ShapeKind = ShapeKind.RECT,
+        val shapeFilled: Boolean = false,
+        val textWhiteStroke: Boolean = true
+    )
+
     private sealed class HistoryOp {
-        data class Add(val action: Action) : HistoryOp()
+        data class Add(
+            val action: Action,
+            val prevNextNumber: Int,
+            val prevResetNumber: Boolean,
+            val newNextNumber: Int
+        ) : HistoryOp()
+
+        data class Delete(val action: Action, val index: Int) : HistoryOp()
         data class Move(val action: Action, val dx: Float, val dy: Float) : HistoryOp()
+        data class Modify(
+            val action: Action,
+            val before: ActionStyleSnapshot,
+            val after: ActionStyleSnapshot
+        ) : HistoryOp()
+
         data class ResizeText(
             val label: Action.TextLabel,
             val oldSize: Float,
@@ -119,46 +145,33 @@ class AnnotationCanvasView @JvmOverloads constructor(
     }
 
     private enum class InteractionMode {
-        NONE, DRAW, MOVE_ACTION, RESIZE_TEXT, ZOOM_PAN, OUTSIDE
+        NONE, DRAW, MOVE_ACTION, RESIZE_TEXT, ZOOM_PAN, OUTSIDE, EXIT_SECOND_EDIT
     }
 
     var currentTool: Tool = Tool.ARROW
-        set(value) {
-            field = value
-            if (!isCurrentToolMovable()) {
-                selectedAction = null
-                invalidate()
-            }
-        }
     var currentColor: Int = Color.parseColor("#F43F3E")
     var strokeLevel: Int = DEFAULT_STROKE_LEVEL // 1 .. 5
     var arrowStyle: ArrowStyle = ArrowStyle.SOLID
     var shapeKind: ShapeKind = ShapeKind.RECT
     var shapeFilled: Boolean = false
     var penMode: PenMode = PenMode.NORMAL
-        set(value) {
-            field = value
-            if (!isCurrentToolMovable()) {
-                selectedAction = null
-                invalidate()
-            }
-        }
     var highlighterAlphaLevel: Int = 2 // 1=淡, 2=中, 3=浓
     var textWhiteStrokeEnabled: Boolean = true
-        set(value) {
-            field = value
-            val sel = selectedAction as? Action.TextLabel
-            if (sel != null) {
-                sel.hasWhiteStroke = value
-                invalidate()
-            }
-        }
     var mosaicLevel: Int = DEFAULT_MOSAIC_LEVEL // 1 .. 5
+
+    /** When enabled, the next placed NumberBadge starts counting from 1 and increments from there. */
+    var resetNumberEnabled: Boolean = false
+    private var nextNumberValue: Int = 1
 
     var onHistoryChanged: (() -> Unit)? = null
     var onRequestTextInput: ((PointF) -> Unit)? = null
     var onOutsideDoubleTapUndo: ((Boolean) -> Unit)? = null
     var onCanvasTouchStart: (() -> Unit)? = null
+    var onSelectionChanged: ((Action?) -> Unit)? = null
+    var onNumberStateChanged: (() -> Unit)? = null
+
+    val hasSelectedAction: Boolean
+        get() = selectedAction != null
 
     private var baseBitmap: Bitmap? = null
     private val mosaicBitmaps = mutableMapOf<Int, Bitmap>()
@@ -234,11 +247,26 @@ class AnnotationCanvasView @JvmOverloads constructor(
         strokeWidth = 1f * density
     }
 
-    private val selectionFramePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2F7CF6")
+    // Light-blue centerline indicator for 2nd Edit State (replaces dashed bounding box)
+    private val editCenterHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(125, 15, 23, 42)
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
-        pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
+        strokeWidth = 4.0f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val editCenterLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val editCenterDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+        style = Paint.Style.FILL
     }
 
     private val textHandleBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -312,12 +340,15 @@ class AnnotationCanvasView @JvmOverloads constructor(
         redoStack.clear()
         activeAction = null
         selectedAction = null
+        nextNumberValue = 1
+        resetNumberEnabled = false
         userZoom = 1f
         userPanX = 0f
         userPanY = 0f
         getMosaicShader(mosaicLevel)
         updateBaseTransform()
         invalidate()
+        onSelectionChanged?.invoke(null)
         onHistoryChanged?.invoke()
     }
 
@@ -366,9 +397,200 @@ class AnnotationCanvasView @JvmOverloads constructor(
         else -> 178
     }
 
-    fun getNextNumber(): Int {
-        val maxNum = actions.filterIsInstance<Action.NumberBadge>().maxOfOrNull { it.number } ?: 0
-        return maxNum + 1
+    fun clearSelection() {
+        if (selectedAction != null) {
+            selectedAction = null
+            invalidate()
+            onSelectionChanged?.invoke(null)
+        }
+    }
+
+    /** Deletes the currently selected annotation (undoable) and exits 2nd Edit State. */
+    fun deleteSelectedAction(): Boolean {
+        val target = selectedAction ?: return false
+        val idx = actions.indexOf(target)
+        if (idx < 0) {
+            clearSelection()
+            return false
+        }
+        actions.removeAt(idx)
+        undoStack.add(HistoryOp.Delete(target, idx))
+        redoStack.clear()
+        selectedAction = null
+        invalidate()
+        onSelectionChanged?.invoke(null)
+        onHistoryChanged?.invoke()
+        return true
+    }
+
+    // ==================== Live 2nd-Edit Mutations (Undoable) ====================
+
+    private fun captureSnapshot(action: Action): ActionStyleSnapshot = when (action) {
+        is Action.PenStroke -> ActionStyleSnapshot(color = action.color, sizeBmp = action.strokeWidthBmp, strokeLevel = action.strokeLevel)
+        is Action.Arrow -> ActionStyleSnapshot(color = action.color, sizeBmp = action.strokeWidthBmp, strokeLevel = action.strokeLevel, arrowStyle = action.style)
+        is Action.Shape -> ActionStyleSnapshot(color = action.color, sizeBmp = action.strokeWidthBmp, strokeLevel = action.strokeLevel, shapeKind = action.kind, shapeFilled = action.filled)
+        is Action.TextLabel -> ActionStyleSnapshot(color = action.color, sizeBmp = action.textSizeBmp, strokeLevel = action.strokeLevel, textWhiteStroke = action.hasWhiteStroke)
+        is Action.NumberBadge -> ActionStyleSnapshot(color = action.color, sizeBmp = action.radiusBmp, strokeLevel = action.strokeLevel)
+        is Action.MosaicRect -> ActionStyleSnapshot()
+    }
+
+    private fun applySnapshot(action: Action, snap: ActionStyleSnapshot) {
+        when (action) {
+            is Action.PenStroke -> {
+                action.color = snap.color
+                action.strokeWidthBmp = snap.sizeBmp
+                action.strokeLevel = snap.strokeLevel
+            }
+            is Action.Arrow -> {
+                action.color = snap.color
+                action.strokeWidthBmp = snap.sizeBmp
+                action.strokeLevel = snap.strokeLevel
+                action.style = snap.arrowStyle
+            }
+            is Action.Shape -> {
+                action.color = snap.color
+                action.strokeWidthBmp = snap.sizeBmp
+                action.strokeLevel = snap.strokeLevel
+                action.kind = snap.shapeKind
+                action.filled = snap.shapeFilled
+            }
+            is Action.TextLabel -> {
+                action.color = snap.color
+                action.textSizeBmp = snap.sizeBmp
+                action.strokeLevel = snap.strokeLevel
+                action.hasWhiteStroke = snap.textWhiteStroke
+            }
+            is Action.NumberBadge -> {
+                action.color = snap.color
+                action.radiusBmp = snap.sizeBmp
+                action.strokeLevel = snap.strokeLevel
+            }
+            is Action.MosaicRect -> Unit
+        }
+    }
+
+    private fun mutateSelected(block: (Action) -> Unit) {
+        val sel = selectedAction ?: return
+        val before = captureSnapshot(sel)
+        block(sel)
+        val after = captureSnapshot(sel)
+        if (before != after) {
+            undoStack.add(HistoryOp.Modify(sel, before, after))
+            redoStack.clear()
+            invalidate()
+            onHistoryChanged?.invoke()
+        }
+    }
+
+    fun applyColor(color: Int) {
+        currentColor = color
+        mutateSelected { sel ->
+            when (sel) {
+                is Action.PenStroke -> sel.color = color
+                is Action.Arrow -> sel.color = color
+                is Action.Shape -> sel.color = color
+                is Action.TextLabel -> sel.color = color
+                is Action.NumberBadge -> sel.color = color
+                is Action.MosaicRect -> Unit
+            }
+        }
+    }
+
+    fun applyStrokeLevel(level: Int) {
+        val clamped = level.coerceIn(MIN_LEVEL, MAX_LEVEL)
+        strokeLevel = clamped
+        val bmp = baseBitmap ?: return
+        val scale = strokeScaleForLevel(clamped)
+        val unit = max(6f, min(bmp.width, bmp.height) * 0.009f)
+        mutateSelected { sel ->
+            when (sel) {
+                is Action.PenStroke -> {
+                    sel.strokeLevel = clamped
+                    sel.strokeWidthBmp = unit * scale
+                }
+                is Action.Arrow -> {
+                    sel.strokeLevel = clamped
+                    sel.strokeWidthBmp = unit * scale
+                }
+                is Action.Shape -> {
+                    sel.strokeLevel = clamped
+                    sel.strokeWidthBmp = unit * scale
+                }
+                is Action.TextLabel -> {
+                    sel.strokeLevel = clamped
+                    sel.textSizeBmp = max(28f, min(bmp.width, bmp.height) * 0.042f) * scale
+                }
+                is Action.NumberBadge -> {
+                    sel.strokeLevel = clamped
+                    sel.radiusBmp = max(20f, min(bmp.width, bmp.height) * 0.028f) * scale
+                }
+                is Action.MosaicRect -> Unit
+            }
+        }
+    }
+
+    fun applyArrowStyle(style: ArrowStyle) {
+        arrowStyle = style
+        mutateSelected { sel ->
+            if (sel is Action.Arrow) sel.style = style
+        }
+    }
+
+    fun applyShapeKind(kind: ShapeKind) {
+        shapeKind = kind
+        mutateSelected { sel ->
+            if (sel is Action.Shape) sel.kind = kind
+        }
+    }
+
+    fun applyShapeFilled(filled: Boolean) {
+        shapeFilled = filled
+        mutateSelected { sel ->
+            if (sel is Action.Shape) sel.filled = filled
+        }
+    }
+
+    fun applyTextWhiteStroke(enabled: Boolean) {
+        textWhiteStrokeEnabled = enabled
+        mutateSelected { sel ->
+            if (sel is Action.TextLabel) sel.hasWhiteStroke = enabled
+        }
+    }
+
+    private fun syncToolStateFromSelected(action: Action) {
+        when (action) {
+            is Action.Arrow -> {
+                currentTool = Tool.ARROW
+                currentColor = action.color
+                strokeLevel = action.strokeLevel
+                arrowStyle = action.style
+            }
+            is Action.Shape -> {
+                currentTool = Tool.SHAPE
+                currentColor = action.color
+                strokeLevel = action.strokeLevel
+                shapeKind = action.kind
+                shapeFilled = action.filled
+            }
+            is Action.PenStroke -> {
+                currentTool = Tool.PEN
+                penMode = action.penMode
+                currentColor = action.color
+                strokeLevel = action.strokeLevel
+            }
+            is Action.TextLabel -> {
+                currentTool = Tool.TEXT
+                currentColor = action.color
+                strokeLevel = action.strokeLevel
+                textWhiteStrokeEnabled = action.hasWhiteStroke
+            }
+            is Action.NumberBadge -> {
+                currentTool = Tool.NUMBER
+                currentColor = action.color
+                strokeLevel = action.strokeLevel
+            }
+            is Action.MosaicRect -> Unit
+        }
     }
 
     fun addTextAnnotation(text: String, bmpPoint: PointF) {
@@ -379,12 +601,12 @@ class AnnotationCanvasView @JvmOverloads constructor(
             position = PointF(bmpPoint.x, bmpPoint.y),
             color = currentColor,
             textSizeBmp = baseSize,
+            strokeLevel = strokeLevel,
             hasWhiteStroke = textWhiteStrokeEnabled
         )
         actions.add(label)
-        undoStack.add(HistoryOp.Add(label))
+        undoStack.add(HistoryOp.Add(label, nextNumberValue, resetNumberEnabled, nextNumberValue))
         redoStack.clear()
-        selectedAction = label
         invalidate()
         onHistoryChanged?.invoke()
     }
@@ -392,23 +614,25 @@ class AnnotationCanvasView @JvmOverloads constructor(
     private fun addNumberBadge(bmpPoint: PointF) {
         val bmp = baseBitmap ?: return
         val radius = max(20f, min(bmp.width, bmp.height) * 0.028f) * strokeScaleForLevel()
+        val prevNext = nextNumberValue
+        val prevReset = resetNumberEnabled
+        val assigned = if (resetNumberEnabled) 1 else nextNumberValue
+        nextNumberValue = assigned + 1
+        resetNumberEnabled = false
+
         val badge = Action.NumberBadge(
-            number = getNextNumber(),
+            number = assigned,
             center = PointF(bmpPoint.x, bmpPoint.y),
             color = currentColor,
-            radiusBmp = radius
+            radiusBmp = radius,
+            strokeLevel = strokeLevel
         )
         actions.add(badge)
-        undoStack.add(HistoryOp.Add(badge))
+        undoStack.add(HistoryOp.Add(badge, prevNext, prevReset, nextNumberValue))
         redoStack.clear()
-        selectedAction = badge
         invalidate()
+        onNumberStateChanged?.invoke()
         onHistoryChanged?.invoke()
-    }
-
-    fun getCurrentPreviewDiameterViewPx(): Float {
-        val totalScale = baseScale * userZoom
-        return (baseStrokeWidthInBitmap() * totalScale).coerceIn(4f * density, 72f * density)
     }
 
     fun canUndo(): Boolean = undoStack.isNotEmpty()
@@ -417,13 +641,31 @@ class AnnotationCanvasView @JvmOverloads constructor(
     fun undo(): Boolean {
         if (undoStack.isEmpty()) return false
         val op = undoStack.removeAt(undoStack.lastIndex)
+        var selectionCleared = false
         when (op) {
             is HistoryOp.Add -> {
                 actions.remove(op.action)
-                if (selectedAction === op.action) selectedAction = null
+                if (selectedAction === op.action) {
+                    selectedAction = null
+                    selectionCleared = true
+                }
+                nextNumberValue = op.prevNextNumber
+                resetNumberEnabled = op.prevResetNumber
+                onNumberStateChanged?.invoke()
+            }
+            is HistoryOp.Delete -> {
+                val insertAt = op.index.coerceIn(0, actions.size)
+                actions.add(insertAt, op.action)
             }
             is HistoryOp.Move -> {
                 translateAction(op.action, -op.dx, -op.dy)
+            }
+            is HistoryOp.Modify -> {
+                applySnapshot(op.action, op.before)
+                if (selectedAction === op.action) {
+                    syncToolStateFromSelected(op.action)
+                    onSelectionChanged?.invoke(op.action)
+                }
             }
             is HistoryOp.ResizeText -> {
                 op.label.textSizeBmp = op.oldSize
@@ -432,6 +674,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         }
         redoStack.add(op)
         invalidate()
+        if (selectionCleared) onSelectionChanged?.invoke(null)
         onHistoryChanged?.invoke()
         return true
     }
@@ -439,13 +682,32 @@ class AnnotationCanvasView @JvmOverloads constructor(
     fun redo(): Boolean {
         if (redoStack.isEmpty()) return false
         val op = redoStack.removeAt(redoStack.lastIndex)
+        var selectionCleared = false
         when (op) {
             is HistoryOp.Add -> {
                 actions.add(op.action)
-                if (isActionMovable(op.action)) selectedAction = op.action
+                nextNumberValue = op.newNextNumber
+                if (op.action is Action.NumberBadge) {
+                    resetNumberEnabled = false
+                }
+                onNumberStateChanged?.invoke()
+            }
+            is HistoryOp.Delete -> {
+                actions.remove(op.action)
+                if (selectedAction === op.action) {
+                    selectedAction = null
+                    selectionCleared = true
+                }
             }
             is HistoryOp.Move -> {
                 translateAction(op.action, op.dx, op.dy)
+            }
+            is HistoryOp.Modify -> {
+                applySnapshot(op.action, op.after)
+                if (selectedAction === op.action) {
+                    syncToolStateFromSelected(op.action)
+                    onSelectionChanged?.invoke(op.action)
+                }
             }
             is HistoryOp.ResizeText -> {
                 op.label.textSizeBmp = op.newSize
@@ -454,6 +716,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         }
         undoStack.add(op)
         invalidate()
+        if (selectionCleared) onSelectionChanged?.invoke(null)
         onHistoryChanged?.invoke()
         return true
     }
@@ -611,52 +874,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
         )
     }
 
-    private fun getActionBoundsBmp(action: Action): RectF? {
-        return when (action) {
-            is Action.PenStroke -> {
-                if (action.points.isEmpty()) return null
-                var minX = Float.MAX_VALUE
-                var minY = Float.MAX_VALUE
-                var maxX = -Float.MAX_VALUE
-                var maxY = -Float.MAX_VALUE
-                for (p in action.points) {
-                    if (p.x < minX) minX = p.x
-                    if (p.y < minY) minY = p.y
-                    if (p.x > maxX) maxX = p.x
-                    if (p.y > maxY) maxY = p.y
-                }
-                val half = action.strokeWidthBmp / 2f
-                RectF(minX - half, minY - half, maxX + half, maxY + half)
-            }
-            is Action.Arrow -> {
-                val half = action.strokeWidthBmp * 1.4f
-                RectF(
-                    min(action.start.x, action.end.x) - half,
-                    min(action.start.y, action.end.y) - half,
-                    max(action.start.x, action.end.x) + half,
-                    max(action.start.y, action.end.y) + half
-                )
-            }
-            is Action.Shape -> {
-                val half = if (action.filled) 0f else action.strokeWidthBmp / 2f
-                RectF(
-                    min(action.start.x, action.end.x) - half,
-                    min(action.start.y, action.end.y) - half,
-                    max(action.start.x, action.end.x) + half,
-                    max(action.start.y, action.end.y) + half
-                )
-            }
-            is Action.TextLabel -> getTextBoundsBmp(action)
-            is Action.NumberBadge -> RectF(
-                action.center.x - action.radiusBmp,
-                action.center.y - action.radiusBmp,
-                action.center.x + action.radiusBmp,
-                action.center.y + action.radiusBmp
-            )
-            is Action.MosaicRect -> null
-        }
-    }
-
     private fun hitTestTextResizeHandle(vx: Float, vy: Float): Action.TextLabel? {
         val hitRadius = 22f * density
         val viewRect = RectF()
@@ -809,35 +1026,104 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
         canvas.drawRect(imageDisplayRect, imageBorderPaint)
 
-        // Dashed selection frame for movable non-text selected item
+        // 2nd Edit State visual: light-blue centerline inside the selected annotation (NO dashed box)
         val sel = selectedAction
-        if (sel != null && sel !is Action.TextLabel && actions.contains(sel)) {
-            getActionBoundsBmp(sel)?.let { bmpBounds ->
-                val viewBounds = RectF()
-                bmpToViewMatrix.mapRect(viewBounds, bmpBounds)
-                viewBounds.inset(-5f * density, -5f * density)
-                canvas.drawRoundRect(viewBounds, 6f * density, 6f * density, selectionFramePaint)
-            }
+        if (sel != null && actions.contains(sel)) {
+            drawSecondEditCenterLine(canvas, sel)
         }
 
-        // Bottom-right resize handles for text annotations (visible during editing only)
+        // Bottom-right resize handle for text annotations (no dashed box)
         val viewRect = RectF()
         for (action in actions) {
             if (action is Action.TextLabel) {
                 val bmpRect = getTextBoundsBmp(action)
                 bmpToViewMatrix.mapRect(viewRect, bmpRect)
-                val isSelected = action === selectedAction
-                selectionFramePaint.color = if (isSelected) Color.parseColor("#2F7CF6") else Color.argb(145, 255, 255, 255)
-                canvas.drawRoundRect(viewRect, 4f * density, 4f * density, selectionFramePaint)
-                drawTextResizeHandle(canvas, viewRect.right, viewRect.bottom, isSelected)
+                drawTextResizeHandle(canvas, viewRect.right, viewRect.bottom, action === selectedAction)
             }
         }
-        selectionFramePaint.color = Color.parseColor("#2F7CF6")
+    }
+
+    /**
+     * Draws a crisp light-blue centerline along the geometric center of the selected annotation
+     * to indicate active 2nd Edit State (move / recolor / resize / change style / delete).
+     */
+    private fun drawSecondEditCenterLine(canvas: Canvas, action: Action) {
+        when (action) {
+            is Action.PenStroke -> {
+                if (action.points.isEmpty()) return
+                val viewPath = Path()
+                val bmpPath = drawPolylinePath(action.points)
+                bmpPath.transform(bmpToViewMatrix, viewPath)
+                canvas.drawPath(viewPath, editCenterHaloPaint)
+                canvas.drawPath(viewPath, editCenterLinePaint)
+            }
+
+            is Action.Arrow -> {
+                val pts = floatArrayOf(action.start.x, action.start.y, action.end.x, action.end.y)
+                bmpToViewMatrix.mapPoints(pts)
+                canvas.drawLine(pts[0], pts[1], pts[2], pts[3], editCenterHaloPaint)
+                canvas.drawLine(pts[0], pts[1], pts[2], pts[3], editCenterLinePaint)
+                val dotR = 3.5f * density
+                canvas.drawCircle(pts[0], pts[1], dotR, editCenterDotPaint)
+                canvas.drawCircle(pts[2], pts[3], dotR, editCenterDotPaint)
+            }
+
+            is Action.Shape -> {
+                val bmpRect = RectF(
+                    min(action.start.x, action.end.x),
+                    min(action.start.y, action.end.y),
+                    max(action.start.x, action.end.x),
+                    max(action.start.y, action.end.y)
+                )
+                val viewRect = RectF()
+                bmpToViewMatrix.mapRect(viewRect, bmpRect)
+                if (action.filled) {
+                    val insetX = min(viewRect.width() * 0.18f, 16f * density)
+                    val cy = viewRect.centerY()
+                    val x1 = (viewRect.left + insetX).coerceAtMost(viewRect.centerX())
+                    val x2 = (viewRect.right - insetX).coerceAtLeast(viewRect.centerX())
+                    canvas.drawLine(x1, cy, x2, cy, editCenterHaloPaint)
+                    canvas.drawLine(x1, cy, x2, cy, editCenterLinePaint)
+                    canvas.drawCircle(viewRect.centerX(), cy, 3.5f * density, editCenterDotPaint)
+                } else {
+                    when (action.kind) {
+                        ShapeKind.RECT -> {
+                            canvas.drawRect(viewRect, editCenterHaloPaint)
+                            canvas.drawRect(viewRect, editCenterLinePaint)
+                        }
+                        ShapeKind.OVAL -> {
+                            canvas.drawOval(viewRect, editCenterHaloPaint)
+                            canvas.drawOval(viewRect, editCenterLinePaint)
+                        }
+                    }
+                }
+            }
+
+            is Action.TextLabel -> {
+                val bmpRect = getTextBoundsBmp(action)
+                val viewRect = RectF()
+                bmpToViewMatrix.mapRect(viewRect, bmpRect)
+                val cy = viewRect.centerY()
+                canvas.drawLine(viewRect.left, cy, viewRect.right, cy, editCenterHaloPaint)
+                canvas.drawLine(viewRect.left, cy, viewRect.right, cy, editCenterLinePaint)
+            }
+
+            is Action.NumberBadge -> {
+                val pt = floatArrayOf(action.center.x, action.center.y)
+                bmpToViewMatrix.mapPoints(pt)
+                val viewR = action.radiusBmp * (baseScale * userZoom)
+                val ringR = (viewR * 0.78f).coerceAtLeast(4f * density)
+                canvas.drawCircle(pt[0], pt[1], ringR, editCenterHaloPaint)
+                canvas.drawCircle(pt[0], pt[1], ringR, editCenterLinePaint)
+            }
+
+            is Action.MosaicRect -> Unit
+        }
     }
 
     private fun drawTextResizeHandle(canvas: Canvas, cx: Float, cy: Float, highlighted: Boolean) {
         val r = 11f * density
-        textHandleBgPaint.color = if (highlighted) Color.parseColor("#2F7CF6") else Color.parseColor("#475569")
+        textHandleBgPaint.color = if (highlighted) Color.parseColor("#38BDF8") else Color.parseColor("#475569")
         canvas.drawCircle(cx, cy, r, textHandleBgPaint)
         canvas.drawCircle(cx, cy, r, textHandleBorderPaint)
 
@@ -919,7 +1205,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 drawPaint.style = Paint.Style.FILL
 
                 if (action.hasWhiteStroke) {
-                    // Pure white outer contour tracing every character's glyph outline
                     textOutlinePaint.textSize = action.textSizeBmp
                     textOutlinePaint.strokeWidth = max(4f, action.textSizeBmp * 0.16f)
                     textOutlinePaint.color = Color.WHITE
@@ -937,7 +1222,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 )
                 if (rect.width() <= 1f || rect.height() <= 1f) return
                 if (isActivePreview) {
-                    // Translucent gray selection box while dragging mosaic region
                     val totalScale = (baseScale * userZoom).coerceAtLeast(0.05f)
                     mosaicPreviewBorderPaint.strokeWidth = (1.5f * density) / totalScale
                     canvas.drawRect(rect, mosaicPreviewFillPaint)
@@ -981,11 +1265,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
         return luminance > 0.72
     }
 
-    /**
-     * Draws a clean tapered arrow polygon from [start] to [end].
-     *  - [ArrowStyle.SOLID]: filled solid arrow
-     *  - [ArrowStyle.HOLLOW]: hollow outlined arrow polygon (no intersecting interior strokes)
-     */
     private fun drawArrow(
         canvas: Canvas,
         style: ArrowStyle,
@@ -1111,10 +1390,12 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 val vy = event.y
 
                 // 1. Text bottom-right resize handle
-                if (isCurrentToolMovable()) {
+                if (isCurrentToolMovable() || selectedAction is Action.TextLabel) {
                     val resizeTarget = hitTestTextResizeHandle(vx, vy)
                     if (resizeTarget != null) {
+                        val changed = selectedAction !== resizeTarget
                         selectedAction = resizeTarget
+                        syncToolStateFromSelected(resizeTarget)
                         resizingText = resizeTarget
                         val bounds = getTextBoundsBmp(resizeTarget)
                         resizeAnchorX = bounds.left
@@ -1129,42 +1410,48 @@ class AnnotationCanvasView @JvmOverloads constructor(
                         ).toFloat().coerceAtLeast(12f)
                         mode = InteractionMode.RESIZE_TEXT
                         invalidate()
+                        if (changed) onSelectionChanged?.invoke(resizeTarget)
                         return true
                     }
                 }
 
-                // 2. Outside editable image area -> allow double-tap undo
+                // 2. Outside editable image area -> exits 2nd Edit State cleanly; double-tap triggers undo
                 if (!imageDisplayRect.contains(vx, vy)) {
-                    if (selectedAction != null) {
-                        selectedAction = null
-                        invalidate()
-                    }
+                    clearSelection()
                     mode = InteractionMode.OUTSIDE
                     return true
                 }
 
                 val pt = viewToBitmapPoint(vx, vy, clampToBitmap = true)
 
-                // 3. Hit-test existing movable annotations
-                if (isCurrentToolMovable()) {
+                // 3. Hit-test existing movable annotations -> enter / stay in 2nd Edit State
+                if (isCurrentToolMovable() || selectedAction != null) {
                     val hit = hitTestMovableAction(pt)
                     if (hit != null) {
+                        val changed = selectedAction !== hit
                         selectedAction = hit
+                        syncToolStateFromSelected(hit)
                         lastMoveBmp.set(pt.x, pt.y)
                         moveAccumDx = 0f
                         moveAccumDy = 0f
                         mode = InteractionMode.MOVE_ACTION
                         invalidate()
+                        if (changed) onSelectionChanged?.invoke(hit)
                         return true
                     }
                 }
 
-                // 4. Empty area inside editable image
-                selectedAction = null
+                // 4. Blank space inside editable area while in 2nd Edit State -> exit 2nd Edit State & return without drawing
+                if (selectedAction != null) {
+                    clearSelection()
+                    mode = InteractionMode.EXIT_SECOND_EDIT
+                    return true
+                }
+
+                // 5. Normal drawing / placing mode
                 when (currentTool) {
                     Tool.TEXT -> {
                         mode = InteractionMode.NONE
-                        invalidate()
                         onRequestTextInput?.invoke(pt)
                         return true
                     }
@@ -1178,11 +1465,11 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
                 val sw = baseStrokeWidthInBitmap()
                 activeAction = when (currentTool) {
-                    Tool.ARROW -> Action.Arrow(arrowStyle, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
-                    Tool.SHAPE -> Action.Shape(shapeKind, shapeFilled, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw)
+                    Tool.ARROW -> Action.Arrow(arrowStyle, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw, strokeLevel)
+                    Tool.SHAPE -> Action.Shape(shapeKind, shapeFilled, PointF(pt.x, pt.y), PointF(pt.x, pt.y), currentColor, sw, strokeLevel)
                     Tool.PEN -> {
                         val alpha = if (penMode == PenMode.HIGHLIGHTER) highlighterAlphaForLevel() else 255
-                        Action.PenStroke(penMode, mutableListOf(pt), currentColor, sw, alpha)
+                        Action.PenStroke(penMode, mutableListOf(pt), currentColor, sw, strokeLevel, alpha)
                     }
                     Tool.MOSAIC -> Action.MosaicRect(PointF(pt.x, pt.y), PointF(pt.x, pt.y), mosaicLevel)
                     Tool.TEXT, Tool.NUMBER -> null
@@ -1282,11 +1569,8 @@ class AnnotationCanvasView @JvmOverloads constructor(
                             }
                             if (shouldCommit) {
                                 actions.add(act)
-                                undoStack.add(HistoryOp.Add(act))
+                                undoStack.add(HistoryOp.Add(act, nextNumberValue, resetNumberEnabled, nextNumberValue))
                                 redoStack.clear()
-                                if (isActionMovable(act)) {
-                                    selectedAction = act
-                                }
                             }
                             activeAction = null
                             invalidate()

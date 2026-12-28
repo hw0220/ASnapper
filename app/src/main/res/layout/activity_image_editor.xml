@@ -232,26 +232,13 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Main editable canvas + centered 100ms fade-out live preview -->
-    <FrameLayout
+    <!-- Main editable canvas -->
+    <com.asnapper.app.editor.AnnotationCanvasView
+        android:id="@+id/canvasView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#000000">
-
-        <com.asnapper.app.editor.AnnotationCanvasView
-            android:id="@+id/canvasView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-
-        <com.asnapper.app.editor.EditorSliderPreviewView
-            android:id="@+id/sliderPreview"
-            android:layout_width="104dp"
-            android:layout_height="104dp"
-            android:layout_gravity="center"
-            android:elevation="12dp"
-            android:visibility="gone" />
-    </FrameLayout>
+        android:background="#000000" />
 
     <!-- Bottom pure-black two-row collapsible minimalist control area -->
     <LinearLayout

@@ -10,11 +10,11 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -35,7 +35,7 @@ class ImageEditorActivity : AppCompatActivity() {
     private var filePath: String = ""
     private var pinId: String? = null
 
-    // 5 signature colors matching reference image 2: Red, Yellow, Sky Blue, White, Black
+    // 5 colors matching reference image 2: Red, Yellow, Sky Blue, White, Black
     private val palette = listOf(
         Color.parseColor("#F43F3E"),
         Color.parseColor("#FACC15"),
@@ -48,6 +48,7 @@ class ImageEditorActivity : AppCompatActivity() {
     private var expandedBottomTool: AnnotationCanvasView.Tool? = null
 
     private val density by lazy { resources.displayMetrics.density }
+    private val stretchInterpolator = DecelerateInterpolator(1.8f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,18 +85,39 @@ class ImageEditorActivity : AppCompatActivity() {
                 Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
             }
         }
-        binding.canvasView.onCanvasTouchStart = {
-            if (upperState != UpperBarState.COLLAPSED || expandedBottomTool != null) {
+        binding.canvasView.onSelectionChanged = { selected ->
+            if (selected != null) {
+                // Entering/switching 2nd Edit State: collapse open menus and show center trash icon
                 upperState = UpperBarState.COLLAPSED
                 expandedBottomTool = null
-                renderUpperAttrRow()
-                renderBottomToolRow()
+                renderUpperAttrRow(animate = true, animateTrash = true)
+                renderBottomToolRow(animate = false)
+            } else {
+                // Exited 2nd Edit State: return to clean collapsed color/stroke bar
+                upperState = UpperBarState.COLLAPSED
+                renderUpperAttrRow(animate = true)
+                renderBottomToolRow(animate = false)
+            }
+        }
+        binding.canvasView.onNumberStateChanged = {
+            if (expandedBottomTool == AnnotationCanvasView.Tool.NUMBER) {
+                renderBottomToolRow(animate = false)
+            }
+        }
+        binding.canvasView.onCanvasTouchStart = {
+            if (upperState != UpperBarState.COLLAPSED || expandedBottomTool != null) {
+                val hadUpper = upperState != UpperBarState.COLLAPSED
+                val hadBottom = expandedBottomTool != null
+                upperState = UpperBarState.COLLAPSED
+                expandedBottomTool = null
+                if (hadUpper) renderUpperAttrRow(animate = true)
+                if (hadBottom) renderBottomToolRow(animate = true)
             }
         }
 
         setupTopActions()
-        renderUpperAttrRow()
-        renderBottomToolRow()
+        renderUpperAttrRow(animate = false)
+        renderBottomToolRow(animate = false)
         updateUndoRedoButtons()
     }
 
@@ -143,9 +165,30 @@ class ImageEditorActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== Row 1: Unified Color + Stroke Collapsible Bar ====================
+    private fun animateHorizontalStretch(
+        target: View,
+        pivotFraction: Float,
+        startScaleX: Float = 0.22f,
+        durationMs: Long = 220L
+    ) {
+        target.animate().cancel()
+        target.alpha = 0f
+        target.post {
+            target.pivotX = target.width * pivotFraction
+            target.pivotY = target.height * 0.5f
+            target.scaleX = startScaleX
+            target.animate()
+                .scaleX(1f)
+                .alpha(1f)
+                .setDuration(durationMs)
+                .setInterpolator(stretchInterpolator)
+                .start()
+        }
+    }
 
-    private fun renderUpperAttrRow() {
+    // ==================== Row 1: Unified Color + Center Trash + Stroke Bar ====================
+
+    private fun renderUpperAttrRow(animate: Boolean = true, animateTrash: Boolean = false) {
         val row = binding.upperAttrRow
         row.removeAllViews()
         val circlePx = (36 * density).toInt()
@@ -160,11 +203,8 @@ class ImageEditorActivity : AppCompatActivity() {
                 ) {
                     upperState = UpperBarState.COLOR_EXPANDED
                     expandedBottomTool = null
-                    renderUpperAttrRow()
-                    renderBottomToolRow()
-                }
-                val spacer = View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams((54 * density).toInt(), 1)
+                    renderUpperAttrRow(animate = true)
+                    renderBottomToolRow(animate = false)
                 }
                 val strokeBtn = makeStrokeDotView(
                     level = binding.canvasView.strokeLevel,
@@ -173,12 +213,29 @@ class ImageEditorActivity : AppCompatActivity() {
                 ) {
                     upperState = UpperBarState.STROKE_EXPANDED
                     expandedBottomTool = null
-                    renderUpperAttrRow()
-                    renderBottomToolRow()
+                    renderUpperAttrRow(animate = true)
+                    renderBottomToolRow(animate = false)
                 }
+
                 row.addView(colorBtn)
-                row.addView(spacer)
+                if (binding.canvasView.hasSelectedAction) {
+                    // 2nd Edit State: display centered Trash Can button in the middle of the bottom menu
+                    val gapPx = (32 * density).toInt()
+                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
+                    val trashBtn = makeTrashDeleteButton()
+                    row.addView(trashBtn)
+                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
+                    if (animateTrash) {
+                        animateHorizontalStretch(trashBtn, pivotFraction = 0.5f, startScaleX = 0.2f, durationMs = 200L)
+                    }
+                } else {
+                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((54 * density).toInt(), 1) })
+                }
                 row.addView(strokeBtn)
+
+                if (animate && !animateTrash) {
+                    animateHorizontalStretch(row, pivotFraction = 0.5f, startScaleX = 0.72f, durationMs = 180L)
+                }
             }
 
             UpperBarState.COLOR_EXPANDED -> {
@@ -198,9 +255,9 @@ class ImageEditorActivity : AppCompatActivity() {
                         sizePx = circlePx,
                         ringWhite = selected
                     ) {
-                        binding.canvasView.currentColor = colorInt
+                        binding.canvasView.applyColor(colorInt)
                         upperState = UpperBarState.COLLAPSED
-                        renderUpperAttrRow()
+                        renderUpperAttrRow(animate = true)
                     }
                     holder.addView(dot, FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER))
                     colorsGroup.addView(holder)
@@ -213,9 +270,13 @@ class ImageEditorActivity : AppCompatActivity() {
                     ringWhite = true
                 ) {
                     upperState = UpperBarState.STROKE_EXPANDED
-                    renderUpperAttrRow()
+                    renderUpperAttrRow(animate = true)
                 }
                 row.addView(collapsedStroke)
+
+                if (animate) {
+                    animateHorizontalStretch(colorsGroup, pivotFraction = 0f, startScaleX = 0.18f, durationMs = 220L)
+                }
             }
 
             UpperBarState.STROKE_EXPANDED -> {
@@ -226,7 +287,7 @@ class ImageEditorActivity : AppCompatActivity() {
                     ringWhite = true
                 ) {
                     upperState = UpperBarState.COLOR_EXPANDED
-                    renderUpperAttrRow()
+                    renderUpperAttrRow(animate = true)
                 }
                 row.addView(collapsedColor)
                 row.addView(makeVerticalDivider(24))
@@ -246,17 +307,44 @@ class ImageEditorActivity : AppCompatActivity() {
                         sizePx = circlePx,
                         ringWhite = selected
                     ) {
-                        binding.canvasView.strokeLevel = lvl
-                        showStrokeLevelPreview()
+                        binding.canvasView.applyStrokeLevel(lvl)
                         upperState = UpperBarState.COLLAPSED
-                        renderUpperAttrRow()
+                        renderUpperAttrRow(animate = true)
                     }
                     holder.addView(dot, FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER))
                     strokesGroup.addView(holder)
                 }
                 row.addView(strokesGroup)
+
+                if (animate) {
+                    animateHorizontalStretch(strokesGroup, pivotFraction = 1f, startScaleX = 0.18f, durationMs = 220L)
+                }
             }
         }
+    }
+
+    private fun makeTrashDeleteButton(): FrameLayout {
+        val sizePx = (40 * density).toInt()
+        val iconPx = (20 * density).toInt()
+        val btn = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+            contentDescription = "删除选中标识"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#3B181A"))
+                setStroke((1.8f * density).toInt(), Color.parseColor("#FF4D4F"))
+            }
+            setOnClickListener {
+                binding.canvasView.deleteSelectedAction()
+            }
+        }
+        val iv = ImageView(this).apply {
+            setImageResource(R.drawable.ic_action_delete)
+            setColorFilter(Color.parseColor("#FF4D4F"))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        btn.addView(iv, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
+        return btn
     }
 
     private fun makeColorDotView(color: Int, sizePx: Int, ringWhite: Boolean, onClick: () -> Unit): View {
@@ -306,36 +394,14 @@ class ImageEditorActivity : AppCompatActivity() {
         return container
     }
 
-    private fun showStrokeLevelPreview() {
-        val cv = binding.canvasView
-        val alpha = if (cv.currentTool == AnnotationCanvasView.Tool.PEN && cv.penMode == AnnotationCanvasView.PenMode.HIGHLIGHTER) {
-            cv.highlighterAlphaForLevel()
-        } else {
-            255
-        }
-        binding.sliderPreview.showStrokePreview(
-            tool = cv.currentTool,
-            shapeKind = cv.shapeKind,
-            shapeFilled = cv.shapeFilled,
-            color = cv.currentColor,
-            diameterViewPx = cv.getCurrentPreviewDiameterViewPx(),
-            scale = cv.strokeScaleForLevel(),
-            alpha = alpha,
-            textWhiteStroke = cv.textWhiteStrokeEnabled,
-            nextBadgeNumber = cv.getNextNumber()
-        )
-        binding.sliderPreview.fadeOutDelayed()
-    }
+    // ==================== Row 2: 6 Pure-Icon Tools + Pure-Icon Inline Expansion Zones ====================
 
-    // ==================== Row 2: 6 Circular Tools + Inline Tool Expansion Zone ====================
-
-    private fun renderBottomToolRow() {
+    private fun renderBottomToolRow(animate: Boolean = true) {
         val row = binding.bottomToolRow
         row.removeAllViews()
 
         val expanded = expandedBottomTool
         if (expanded == null) {
-            // Default collapsed 6-button row
             val tools = listOf(
                 AnnotationCanvasView.Tool.ARROW,
                 AnnotationCanvasView.Tool.SHAPE,
@@ -354,26 +420,34 @@ class ImageEditorActivity : AppCompatActivity() {
                     active = isSelected,
                     contentDesc = nameForTool(tool)
                 ) {
+                    val switchingDifferentTool = binding.canvasView.currentTool != tool
+                    if (switchingDifferentTool && binding.canvasView.hasSelectedAction) {
+                        // Clicking another tool exits 2nd Edit State
+                        binding.canvasView.clearSelection()
+                    }
                     binding.canvasView.currentTool = tool
                     upperState = UpperBarState.COLLAPSED
-                    expandedBottomTool = if (tool == AnnotationCanvasView.Tool.NUMBER) null else tool
-                    renderUpperAttrRow()
-                    renderBottomToolRow()
+                    expandedBottomTool = tool
+                    renderUpperAttrRow(animate = false)
+                    renderBottomToolRow(animate = true)
                 }
                 holder.addView(btn, FrameLayout.LayoutParams(btn.layoutParams.width, btn.layoutParams.height, Gravity.CENTER))
                 row.addView(holder)
             }
+            if (animate) {
+                animateHorizontalStretch(row, pivotFraction = 0.08f, startScaleX = 0.78f, durationMs = 190L)
+            }
             return
         }
 
-        // Inline horizontal expansion: left anchor tool circle + divider + tool-specific expansion buttons
+        // Inline horizontal expansion (pure icons, zero text labels)
         val leftAnchor = makeCircularIconButton(
             iconRes = iconForMainTool(expanded),
             active = true,
             contentDesc = nameForTool(expanded)
         ) {
             expandedBottomTool = null
-            renderBottomToolRow()
+            renderBottomToolRow(animate = true)
         }
         row.addView(leftAnchor)
         row.addView(makeVerticalDivider(28))
@@ -391,24 +465,28 @@ class ImageEditorActivity : AppCompatActivity() {
             AnnotationCanvasView.Tool.PEN -> populatePenExpansion(expandContainer)
             AnnotationCanvasView.Tool.TEXT -> populateTextExpansion(expandContainer)
             AnnotationCanvasView.Tool.MOSAIC -> populateMosaicExpansion(expandContainer)
-            AnnotationCanvasView.Tool.NUMBER -> Unit
+            AnnotationCanvasView.Tool.NUMBER -> populateNumberExpansion(expandContainer)
+        }
+
+        if (animate) {
+            animateHorizontalStretch(expandContainer, pivotFraction = 0f, startScaleX = 0.15f, durationMs = 220L)
         }
     }
 
     private fun populateArrowExpansion(container: LinearLayout) {
         val solid = binding.canvasView.arrowStyle == AnnotationCanvasView.ArrowStyle.SOLID
         container.addView(
-            makeLabeledOptionCell(R.drawable.ic_tool_arrow_solid, "实心", active = solid) {
-                binding.canvasView.arrowStyle = AnnotationCanvasView.ArrowStyle.SOLID
+            makeIconOptionCell(R.drawable.ic_tool_arrow_solid, "实心箭头", active = solid) {
+                binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.SOLID)
                 expandedBottomTool = null
-                renderBottomToolRow()
+                renderBottomToolRow(animate = true)
             }
         )
         container.addView(
-            makeLabeledOptionCell(R.drawable.ic_tool_arrow_hollow, "空心", active = !solid) {
-                binding.canvasView.arrowStyle = AnnotationCanvasView.ArrowStyle.HOLLOW
+            makeIconOptionCell(R.drawable.ic_tool_arrow_hollow, "空心箭头", active = !solid) {
+                binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.HOLLOW)
                 expandedBottomTool = null
-                renderBottomToolRow()
+                renderBottomToolRow(animate = true)
             }
         )
     }
@@ -418,34 +496,33 @@ class ImageEditorActivity : AppCompatActivity() {
         val filled = binding.canvasView.shapeFilled
 
         container.addView(
-            makeLabeledOptionCell(
+            makeIconOptionCell(
                 iconRes = if (filled) R.drawable.ic_tool_rect_fill else R.drawable.ic_tool_rect,
-                label = "方框",
+                desc = "方框",
                 active = isRect
             ) {
-                binding.canvasView.shapeKind = AnnotationCanvasView.ShapeKind.RECT
-                renderBottomToolRow()
+                binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.RECT)
+                renderBottomToolRow(animate = false)
             }
         )
         container.addView(
-            makeLabeledOptionCell(
+            makeIconOptionCell(
                 iconRes = if (filled) R.drawable.ic_tool_oval_fill else R.drawable.ic_tool_oval,
-                label = "圆形",
+                desc = "圆形",
                 active = !isRect
             ) {
-                binding.canvasView.shapeKind = AnnotationCanvasView.ShapeKind.OVAL
-                renderBottomToolRow()
+                binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.OVAL)
+                renderBottomToolRow(animate = false)
             }
         )
         container.addView(
-            makeLabeledOptionCell(
+            makeIconOptionCell(
                 iconRes = R.drawable.ic_tool_oval_fill,
-                label = "实心填充",
+                desc = "实心填充",
                 active = filled
             ) {
-                binding.canvasView.shapeFilled = !binding.canvasView.shapeFilled
-                showStrokeLevelPreview()
-                renderBottomToolRow()
+                binding.canvasView.applyShapeFilled(!binding.canvasView.shapeFilled)
+                renderBottomToolRow(animate = false)
             }
         )
     }
@@ -455,33 +532,37 @@ class ImageEditorActivity : AppCompatActivity() {
         val alphaLevel = binding.canvasView.highlighterAlphaLevel
 
         container.addView(
-            makeLabeledOptionCell(R.drawable.ic_tool_squiggle, "画笔", active = !isHighlighter, circleDp = 36) {
+            makeIconOptionCell(R.drawable.ic_tool_squiggle, "画笔", active = !isHighlighter, circleDp = 40) {
                 binding.canvasView.penMode = AnnotationCanvasView.PenMode.NORMAL
                 expandedBottomTool = null
-                renderBottomToolRow()
+                renderBottomToolRow(animate = true)
             }
         )
         container.addView(
-            makeLabeledOptionCell(R.drawable.ic_tool_highlighter, "荧光笔", active = isHighlighter, circleDp = 36) {
+            makeIconOptionCell(R.drawable.ic_tool_highlighter, "荧光笔", active = isHighlighter, circleDp = 40) {
+                if (binding.canvasView.hasSelectedAction) {
+                    binding.canvasView.clearSelection()
+                }
                 binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
-                showStrokeLevelPreview()
-                renderBottomToolRow()
+                renderBottomToolRow(animate = false)
             }
         )
 
         val opacityDefs = listOf(
-            Triple(1, "淡", 75),
-            Triple(2, "中", 145),
-            Triple(3, "浓", 225)
+            Triple(1, "荧光淡", 75),
+            Triple(2, "荧光中", 145),
+            Triple(3, "荧光浓", 225)
         )
-        opacityDefs.forEach { (lvl, label, dotAlpha) ->
+        opacityDefs.forEach { (lvl, desc, dotAlpha) ->
             val selected = isHighlighter && alphaLevel == lvl
             container.addView(
-                makeOpacityDotCell(label = label, innerAlpha = dotAlpha, active = selected) {
+                makeOpacityDotCell(desc = desc, innerAlpha = dotAlpha, active = selected) {
+                    if (binding.canvasView.hasSelectedAction) {
+                        binding.canvasView.clearSelection()
+                    }
                     binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
                     binding.canvasView.highlighterAlphaLevel = lvl
-                    showStrokeLevelPreview()
-                    renderBottomToolRow()
+                    renderBottomToolRow(animate = false)
                 }
             )
         }
@@ -490,14 +571,13 @@ class ImageEditorActivity : AppCompatActivity() {
     private fun populateTextExpansion(container: LinearLayout) {
         val strokeOn = binding.canvasView.textWhiteStrokeEnabled
         container.addView(
-            makeLabeledOptionCell(
+            makeIconOptionCell(
                 iconRes = R.drawable.ic_tool_text_stroke,
-                label = if (strokeOn) "白色描边：开" else "白色描边：关",
+                desc = "白色外描边",
                 active = strokeOn
             ) {
-                binding.canvasView.textWhiteStrokeEnabled = !binding.canvasView.textWhiteStrokeEnabled
-                showStrokeLevelPreview()
-                renderBottomToolRow()
+                binding.canvasView.applyTextWhiteStroke(!binding.canvasView.textWhiteStrokeEnabled)
+                renderBottomToolRow(animate = false)
             }
         )
     }
@@ -508,13 +588,26 @@ class ImageEditorActivity : AppCompatActivity() {
             container.addView(
                 makeMosaicLevelCell(level = lvl, active = selected) {
                     binding.canvasView.mosaicLevel = lvl
-                    binding.sliderPreview.showMosaicLevelPreview(lvl)
-                    binding.sliderPreview.fadeOutDelayed()
                     expandedBottomTool = null
-                    renderBottomToolRow()
+                    renderBottomToolRow(animate = true)
                 }
             )
         }
+    }
+
+    private fun populateNumberExpansion(container: LinearLayout) {
+        val resetOn = binding.canvasView.resetNumberEnabled
+        container.addView(
+            makeIconOptionCell(
+                iconRes = R.drawable.ic_tool_number_reset,
+                desc = "重计数（下次从1开始）",
+                active = resetOn
+            ) {
+                binding.canvasView.resetNumberEnabled = !binding.canvasView.resetNumberEnabled
+                expandedBottomTool = null
+                renderBottomToolRow(animate = true)
+            }
+        )
     }
 
     private fun iconForMainTool(tool: AnnotationCanvasView.Tool): Int = when (tool) {
@@ -584,60 +677,46 @@ class ImageEditorActivity : AppCompatActivity() {
         return btn
     }
 
-    private fun makeLabeledOptionCell(
+    /** Pure-icon circular cell inside bottom expansion zones (zero text labels). */
+    private fun makeIconOptionCell(
         iconRes: Int,
-        label: String,
+        desc: String,
         active: Boolean,
-        circleDp: Int = 38,
+        circleDp: Int = 42,
         onClick: () -> Unit
-    ): LinearLayout {
+    ): FrameLayout {
+        val holder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
         val circle = makeCircularIconButton(
             iconRes = iconRes,
             active = active,
-            contentDesc = label,
+            contentDesc = desc,
             sizeDp = circleDp,
             onClick = onClick
         )
-        val tv = TextView(this).apply {
-            text = label
-            textSize = 10f
-            maxLines = 1
-            gravity = Gravity.CENTER
-            setTextColor(if (active) Color.WHITE else Color.parseColor("#9CA3AF"))
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addView(circle)
-            addView(
-                tv,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = (3 * density).toInt()
-                }
-            )
-            setOnClickListener { onClick() }
-        }
+        holder.addView(circle, FrameLayout.LayoutParams(circle.layoutParams.width, circle.layoutParams.height, Gravity.CENTER))
+        return holder
     }
 
     private fun makeOpacityDotCell(
-        label: String,
+        desc: String,
         innerAlpha: Int,
         active: Boolean,
         onClick: () -> Unit
-    ): LinearLayout {
-        val sizePx = (36 * density).toInt()
+    ): FrameLayout {
+        val holder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+        val sizePx = (38 * density).toInt()
         val innerPx = (18 * density).toInt()
         val circle = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+            contentDescription = desc
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#262626"))
                 setStroke(
-                    ((if (active) 2.2f else 1.2f) * density).toInt(),
+                    ((if (active) 2.3f else 1.2f) * density).toInt(),
                     if (active) Color.WHITE else Color.parseColor("#4B5563")
                 )
             }
@@ -650,41 +729,22 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         circle.addView(innerDot, FrameLayout.LayoutParams(innerPx, innerPx, Gravity.CENTER))
-
-        val tv = TextView(this).apply {
-            text = label
-            textSize = 10f
-            maxLines = 1
-            gravity = Gravity.CENTER
-            setTextColor(if (active) Color.WHITE else Color.parseColor("#9CA3AF"))
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addView(circle)
-            addView(
-                tv,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = (3 * density).toInt()
-                }
-            )
-            setOnClickListener { onClick() }
-        }
+        holder.addView(circle, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
+        return holder
     }
 
     private fun makeMosaicLevelCell(
         level: Int,
         active: Boolean,
         onClick: () -> Unit
-    ): LinearLayout {
-        val sizePx = (38 * density).toInt()
-        val glyphPx = (18 * density).toInt()
+    ): FrameLayout {
+        val holder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+        val sizePx = (40 * density).toInt()
+        val glyphPx = (19 * density).toInt()
         val circle = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+            contentDescription = "马赛克${level}级"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#262626"))
@@ -697,33 +757,10 @@ class ImageEditorActivity : AppCompatActivity() {
         }
         val glyph = MosaicLevelGlyphView(this, level)
         circle.addView(glyph, FrameLayout.LayoutParams(glyphPx, glyphPx, Gravity.CENTER))
-
-        val tv = TextView(this).apply {
-            text = "${level}级"
-            textSize = 10f
-            maxLines = 1
-            gravity = Gravity.CENTER
-            setTextColor(if (active) Color.WHITE else Color.parseColor("#9CA3AF"))
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addView(circle)
-            addView(
-                tv,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = (3 * density).toInt()
-                }
-            )
-            setOnClickListener { onClick() }
-        }
+        holder.addView(circle, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
+        return holder
     }
 
-    /** Crisp tiny mosaic-block preview icon scaling from fine (Lv1) to chunky (Lv5). */
     private class MosaicLevelGlyphView(
         context: Context,
         private val level: Int
@@ -737,7 +774,6 @@ class ImageEditorActivity : AppCompatActivity() {
             super.onDraw(canvas)
             val s = minOf(width, height).toFloat()
             if (s <= 0f) return
-            // Level 1..5 -> progressively coarser visible blocks (4x4 down to 2x2 with bigger fill)
             val cells = when (level) {
                 1 -> 4
                 2 -> 4
@@ -822,11 +858,15 @@ class ImageEditorActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (binding.canvasView.hasSelectedAction) {
+            binding.canvasView.clearSelection()
+            return
+        }
         if (upperState != UpperBarState.COLLAPSED || expandedBottomTool != null) {
             upperState = UpperBarState.COLLAPSED
             expandedBottomTool = null
-            renderUpperAttrRow()
-            renderBottomToolRow()
+            renderUpperAttrRow(animate = true)
+            renderBottomToolRow(animate = true)
             return
         }
         finishCleanly()

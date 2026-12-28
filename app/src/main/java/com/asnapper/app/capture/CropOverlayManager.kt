@@ -57,14 +57,13 @@ class CropOverlayManager(private val context: Context) {
         }
 
         var fullScreenIcon: ImageView? = null
-        var fullScreenLabel: TextView? = null
         lateinit var cropView: CropSelectionView
         fun syncFullScreenButton() {
             val isFs = cropView.isFullScreenActive
             fullScreenIcon?.setImageResource(
                 if (isFs) R.drawable.ic_menu_restore_crop else R.drawable.ic_menu_fullscreen
             )
-            fullScreenLabel?.text = if (isFs) "返回" else "全屏"
+            fullScreenIcon?.contentDescription = if (isFs) "返回" else "全屏"
         }
         cropView = CropSelectionView(
             context = context,
@@ -92,78 +91,56 @@ class CropOverlayManager(private val context: Context) {
 
         fun makeActionButton(
             iconRes: Int,
-            label: String,
+            desc: String,
             highlight: Boolean = false,
             onClick: () -> Unit
-        ): Triple<LinearLayout, ImageView, TextView> {
+        ): ImageView {
             val tintColor = if (highlight) Color.parseColor("#60A5FA") else Color.WHITE
-            val iconSize = (20 * density).toInt()
-            val iv = ImageView(context).apply {
+            val btnW = (42 * density).toInt()
+            val btnH = (38 * density).toInt()
+            val padH = (10 * density).toInt()
+            val padV = (8 * density).toInt()
+            return ImageView(context).apply {
                 setImageResource(iconRes)
                 setColorFilter(tintColor)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            val tv = TextView(context).apply {
-                text = label
-                textSize = 10.5f
-                maxLines = 1
-                gravity = Gravity.CENTER
-                setTextColor(tintColor)
-                if (highlight) setTypeface(null, Typeface.BOLD)
-            }
-            val container = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                contentDescription = label
-                val pH = (9 * density).toInt()
-                val pV = (4 * density).toInt()
-                setPadding(pH, pV, pH, pV)
-                addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
-                addView(
-                    tv,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        topMargin = (2 * density).toInt()
-                    }
-                )
+                contentDescription = desc
+                setPadding(padH, padV, padH, padV)
+                layoutParams = LinearLayout.LayoutParams(btnW, btnH)
                 setOnClickListener { onClick() }
             }
-            return Triple(container, iv, tv)
         }
 
-        val (fsContainer, fsIv, fsTv) = makeActionButton(R.drawable.ic_menu_fullscreen, "全屏") {
+        val fsIv = makeActionButton(R.drawable.ic_menu_fullscreen, "全屏") {
             cropView.toggleFullScreen()
         }
         fullScreenIcon = fsIv
-        fullScreenLabel = fsTv
-        actionBar.addView(fsContainer)
+        actionBar.addView(fsIv)
         actionBar.addView(makeActionButton(R.drawable.ic_menu_share, "分享") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             app.historyRepo.saveToHistory(cropped)
             dismiss()
             app.historyRepo.shareBitmap(cropped)
-        }.first)
+        })
         actionBar.addView(makeActionButton(R.drawable.ic_menu_ocr, "提字") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             val file = app.historyRepo.saveToHistory(cropped)
             dismiss()
             OcrResultActivity.start(context, file.absolutePath)
-        }.first)
+        })
         actionBar.addView(makeActionButton(R.drawable.ic_menu_edit, "编辑") {
             val (cropped, _) = extractCropped()
             val app = ASnapperApp.from(context)
             val file = app.historyRepo.saveToHistory(cropped)
             dismiss()
             ImageEditorActivity.start(context, file.absolutePath, pinId = null)
-        }.first)
+        })
         actionBar.addView(makeActionButton(R.drawable.ic_menu_history, "历史") {
             dismiss()
             HistoryPickerActivity.start(context, pinId = null)
-        }.first)
+        })
         actionBar.addView(makeActionButton(R.drawable.ic_menu_pin, "贴图", highlight = true) {
             val (cropped, _) = extractCropped()
             val screenRect = RectF(cropView.selectionRect)
@@ -175,7 +152,7 @@ class CropOverlayManager(private val context: Context) {
             dismiss()
             app.pinManager.pinBitmap(cropped, file.absolutePath, screenRect)
             app.syncOverlayServices()
-        }.first)
+        })
 
         // Top hint banner
         val hintBanner = TextView(context).apply {

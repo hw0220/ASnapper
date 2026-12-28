@@ -179,41 +179,21 @@ class PinnedWindowController(
         fun addToolBtn(
             row: LinearLayout,
             iconRes: Int,
-            label: String,
+            desc: String,
             colorHex: String = "#FFFFFF",
-            bold: Boolean = false,
             onClick: () -> Unit
         ) {
             val tintColor = Color.parseColor(colorHex)
-            val iconSize = (19 * density).toInt()
+            val iconSize = (21 * density).toInt()
             val iv = ImageView(context).apply {
                 setImageResource(iconRes)
                 setColorFilter(tintColor)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            val tv = TextView(context).apply {
-                text = label
-                textSize = 10.5f
-                gravity = Gravity.CENTER
-                maxLines = 1
-                setTextColor(tintColor)
-                if (bold) setTypeface(null, Typeface.BOLD)
-            }
-            val cell = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                contentDescription = label
-                setPadding((2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt())
-                addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
-                addView(
-                    tv,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        topMargin = (2 * density).toInt()
-                    }
-                )
+            val cell = FrameLayout(context).apply {
+                contentDescription = desc
+                setPadding((4 * density).toInt(), (9 * density).toInt(), (4 * density).toInt(), (9 * density).toInt())
+                addView(iv, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
                 setOnClickListener { onClick() }
             }
             row.addView(
@@ -222,7 +202,7 @@ class PinnedWindowController(
             )
         }
 
-        // Row 1 (5 buttons)
+        // Row 1 (5 icon buttons)
         addToolBtn(row1, R.drawable.ic_menu_edit, "编辑", "#60A5FA") {
             setControlsVisible(false)
             ImageEditorActivity.start(context, filePath, pinId = pinId)
@@ -244,7 +224,7 @@ class PinnedWindowController(
             safeUpdateLayout()
         }
 
-        // Row 2 (5 buttons)
+        // Row 2 (5 icon buttons)
         addToolBtn(row2, R.drawable.ic_menu_dock, "贴边") {
             dockToEdge()
         }
@@ -261,7 +241,7 @@ class PinnedWindowController(
             Toast.makeText(context, if (ok) "已保存到相册 Pictures/ASnapper" else "保存失败", Toast.LENGTH_SHORT).show()
             setControlsVisible(false)
         }
-        addToolBtn(row2, R.drawable.ic_menu_close, "关闭", "#FF4D4F", bold = true) {
+        addToolBtn(row2, R.drawable.ic_menu_close, "关闭", "#FF4D4F") {
             dismiss(notifyCallback = true)
         }
 
@@ -370,7 +350,7 @@ class PinnedWindowController(
     private fun computeFixedToolbarWidthPx(): Int {
         val margin = (16 * density).roundToInt()
         val maxScreenWidth = (screenWidth() - margin * 2).coerceAtLeast((200 * density).roundToInt())
-        return min((272 * density).roundToInt(), maxScreenWidth)
+        return min((244 * density).roundToInt(), maxScreenWidth)
     }
 
     private fun imageOffsetInRoot(imageW: Int, menuVisible: Boolean): Int {
