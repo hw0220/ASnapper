@@ -74,8 +74,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Offline Chinese + English/Latin OCR (bundled model, works 100% offline)
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // Offline high-accuracy Chinese + English/Latin OCR via PaddleOCR PP-OCRv4 (ONNX Runtime, 100% offline)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }
 
 // io.github.libxposed:service:102.0.0 and :interface:102.0.0 only use Android API 26+ (Java 17),

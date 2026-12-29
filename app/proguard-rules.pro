@@ -1,5 +1,5 @@
-# Keep ML Kit classes
--keep class com.google.mlkit.** { *; }
+# Keep ONNX Runtime JNI classes
+-keep class ai.onnxruntime.** { *; }
 
 # libxposed API 102 rules
 -dontwarn io.github.libxposed.annotation.**

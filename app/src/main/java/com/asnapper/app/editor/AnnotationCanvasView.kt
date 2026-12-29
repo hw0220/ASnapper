@@ -1250,13 +1250,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
     private fun isCurrentToolMovable(): Boolean {
         if (currentTool == Tool.MOSAIC) return false
-        if (currentTool == Tool.PEN && penMode == PenMode.HIGHLIGHTER) return false
+        if (currentTool == Tool.PEN) return false
         return true
     }
 
     private fun isActionMovable(action: Action): Boolean = when (action) {
         is Action.MosaicRect -> false
-        is Action.PenStroke -> action.penMode == PenMode.NORMAL
+        is Action.PenStroke -> false
         else -> true
     }
 
