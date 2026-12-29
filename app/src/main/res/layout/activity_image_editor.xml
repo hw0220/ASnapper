@@ -144,13 +144,22 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Main editable canvas -->
-    <com.asnapper.app.editor.AnnotationCanvasView
-        android:id="@+id/canvasView"
+    <!-- Main editable canvas + inline text overlay container -->
+    <FrameLayout
+        android:id="@+id/canvasContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#000000" />
+        android:background="#000000"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <com.asnapper.app.editor.AnnotationCanvasView
+            android:id="@+id/canvasView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000" />
+    </FrameLayout>
 
     <!-- Bottom pure-black two-row collapsible minimalist control area -->
     <LinearLayout
