@@ -18,80 +18,47 @@
 
         <LinearLayout
             android:id="@+id/btnCancel"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="关闭"
             android:gravity="center"
-            android:minWidth="38dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_close"
                 app:tint="#E2E8F0" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="关闭"
-                android:textColor="#E2E8F0"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnUndo"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="撤销"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_undo"
                 app:tint="#FFFFFF" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="撤销"
-                android:textColor="#FFFFFF"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnRedo"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="重做"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_redo"
                 app:tint="#FFFFFF" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="重做"
-                android:textColor="#FFFFFF"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <View
@@ -101,134 +68,79 @@
 
         <LinearLayout
             android:id="@+id/btnOcr"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="提字"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_ocr"
                 app:tint="#34D399" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="提字"
-                android:textColor="#34D399"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnShare"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="分享"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_share"
                 app:tint="#38BDF8" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="分享"
-                android:textColor="#38BDF8"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnCopy"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="复制"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_copy"
                 app:tint="#FFFFFF" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="复制"
-                android:textColor="#FFFFFF"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnSave"
-            android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
             android:contentDescription="保存"
             android:gravity="center"
-            android:minWidth="36dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="5dp">
+            android:orientation="vertical">
 
             <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:src="@drawable/ic_menu_save"
                 app:tint="#FFFFFF" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:text="保存"
-                android:textColor="#FFFFFF"
-                android:textSize="9.5sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnDonePin"
-            android:layout_width="wrap_content"
+            android:layout_width="42dp"
             android:layout_height="34dp"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_wecom_cta"
             android:contentDescription="贴图"
             android:gravity="center"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="14dp"
-                android:layout_height="14dp"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
                 android:src="@drawable/ic_menu_pin"
                 app:tint="#FFFFFF" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="3dp"
-                android:maxLines="1"
-                android:text="贴图"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 

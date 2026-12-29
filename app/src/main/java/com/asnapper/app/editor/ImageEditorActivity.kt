@@ -140,15 +140,28 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         binding.canvasView.onSelectionChanged = { selected ->
-            val hadBottomExpanded = expandedBottomTool != null
             upperState = UpperBarState.COLLAPSED
-            expandedBottomTool = null
             syncUpperVisibility(animate = true)
             renderUpperAttrRow(animate = true)
-            if (hadBottomExpanded) {
-                renderBottomToolRow(animate = true)
+            val currentExpanded = expandedBottomTool
+            if (currentExpanded != null) {
+                if (selected != null && currentExpanded != binding.canvasView.currentTool) {
+                    expandedBottomTool = binding.canvasView.currentTool
+                    renderBottomToolRow(animate = true)
+                } else {
+                    refreshActiveExpandOptions()
+                }
             } else {
                 refreshMainToolButtons(pulseSelected = selected != null)
+            }
+        }
+        binding.canvasView.onToolStateChanged = {
+            syncUpperVisibility(animate = true)
+            updateUpperDotStyles()
+            if (expandedBottomTool != null) {
+                refreshActiveExpandOptions()
+            } else {
+                refreshMainToolButtons(pulseSelected = false)
             }
         }
         binding.canvasView.onNumberStateChanged = {
@@ -157,13 +170,9 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         binding.canvasView.onCanvasTouchStart = {
-            if (upperState != UpperBarState.COLLAPSED || expandedBottomTool != null) {
-                val hadUpper = upperState != UpperBarState.COLLAPSED
-                val hadBottom = expandedBottomTool != null
+            if (upperState != UpperBarState.COLLAPSED) {
                 upperState = UpperBarState.COLLAPSED
-                expandedBottomTool = null
-                if (hadUpper) renderUpperAttrRow(animate = true)
-                if (hadBottom) renderBottomToolRow(animate = true)
+                renderUpperAttrRow(animate = true)
             }
         }
 
@@ -265,11 +274,8 @@ class ImageEditorActivity : AppCompatActivity() {
         if (!upperVisible) return
         when (upperState) {
             UpperBarState.COLLAPSED -> {
-                val hadBottom = expandedBottomTool != null
                 upperState = UpperBarState.COLOR_EXPANDED
-                expandedBottomTool = null
                 renderUpperAttrRow(animate = true)
-                if (hadBottom) renderBottomToolRow(animate = true)
             }
             UpperBarState.STROKE_EXPANDED -> {
                 upperState = UpperBarState.COLOR_EXPANDED
@@ -287,11 +293,8 @@ class ImageEditorActivity : AppCompatActivity() {
         if (!upperVisible) return
         when (upperState) {
             UpperBarState.COLLAPSED -> {
-                val hadBottom = expandedBottomTool != null
                 upperState = UpperBarState.STROKE_EXPANDED
-                expandedBottomTool = null
                 renderUpperAttrRow(animate = true)
-                if (hadBottom) renderBottomToolRow(animate = true)
             }
             UpperBarState.COLOR_EXPANDED -> {
                 upperState = UpperBarState.STROKE_EXPANDED
@@ -811,11 +814,7 @@ class ImageEditorActivity : AppCompatActivity() {
             return
         }
 
-        val switchingDifferentTool = binding.canvasView.currentTool != tool
-        if (switchingDifferentTool && binding.canvasView.hasSelectedAction) {
-            binding.canvasView.clearSelection()
-        }
-        binding.canvasView.currentTool = tool
+        binding.canvasView.selectTool(tool)
         val hadUpperExpanded = upperState != UpperBarState.COLLAPSED
         upperState = UpperBarState.COLLAPSED
         expandedBottomTool = tool
@@ -1133,9 +1132,14 @@ class ImageEditorActivity : AppCompatActivity() {
                 mainSpecs.forEach { s ->
                     s.view.translationX = lerp(s.startTx, s.targetTx, easedT)
                     if (s.role == UpperAnimRole.GLIDE) {
-                        s.view.alpha = 1f
-                        s.view.scaleX = 1f
-                        s.view.scaleY = 1f
+                        s.view.alpha = if (s.startAlpha < 0.99f) {
+                            lerp(s.startAlpha, 1f, (rawT / 0.35f).coerceIn(0f, 1f))
+                        } else {
+                            1f
+                        }
+                        val sc = lerp(s.startScale, 1f, easedT)
+                        s.view.scaleX = sc
+                        s.view.scaleY = sc
                     } else {
                         val fadeP = (rawT / 0.50f).coerceIn(0f, 1f)
                         s.view.alpha = lerp(s.startAlpha, 0f, fadeP)
@@ -1234,13 +1238,11 @@ class ImageEditorActivity : AppCompatActivity() {
             listOf(
                 createCircularIconButton(R.drawable.ic_tool_arrow_solid, solid, "实心箭头", sizeDp = 42) {
                     binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.SOLID)
-                    expandedBottomTool = null
-                    renderBottomToolRow(animate = true)
+                    refreshActiveExpandOptions(pulsedIndex = 0)
                 },
                 createCircularIconButton(R.drawable.ic_tool_arrow_hollow, !solid, "空心箭头", sizeDp = 42) {
                     binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.HOLLOW)
-                    expandedBottomTool = null
-                    renderBottomToolRow(animate = true)
+                    refreshActiveExpandOptions(pulsedIndex = 1)
                 }
             )
         }
@@ -1283,17 +1285,13 @@ class ImageEditorActivity : AppCompatActivity() {
             val list = mutableListOf<View>()
             list.add(
                 createCircularIconButton(R.drawable.ic_tool_squiggle, !isHighlighter, "画笔", sizeDp = 40) {
-                    binding.canvasView.penMode = AnnotationCanvasView.PenMode.NORMAL
-                    expandedBottomTool = null
-                    renderBottomToolRow(animate = true)
+                    binding.canvasView.applyPenMode(AnnotationCanvasView.PenMode.NORMAL)
+                    refreshActiveExpandOptions(pulsedIndex = 0)
                 }
             )
             list.add(
                 createCircularIconButton(R.drawable.ic_tool_highlighter, isHighlighter, "荧光笔", sizeDp = 40) {
-                    if (binding.canvasView.hasSelectedAction) {
-                        binding.canvasView.clearSelection()
-                    }
-                    binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
+                    binding.canvasView.applyPenMode(AnnotationCanvasView.PenMode.HIGHLIGHTER)
                     refreshActiveExpandOptions(pulsedIndex = 1)
                 }
             )
@@ -1306,11 +1304,7 @@ class ImageEditorActivity : AppCompatActivity() {
                 val selected = isHighlighter && alphaLevel == lvl
                 list.add(
                     createOpacityDotButton(desc = desc, innerAlpha = dotAlpha, active = selected) {
-                        if (binding.canvasView.hasSelectedAction) {
-                            binding.canvasView.clearSelection()
-                        }
-                        binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
-                        binding.canvasView.highlighterAlphaLevel = lvl
+                        binding.canvasView.applyHighlighterAlphaLevel(lvl)
                         refreshActiveExpandOptions(pulsedIndex = 2 + idx)
                     }
                 )
@@ -1330,9 +1324,8 @@ class ImageEditorActivity : AppCompatActivity() {
             (AnnotationCanvasView.MIN_LEVEL..AnnotationCanvasView.MAX_LEVEL).map { lvl ->
                 val selected = binding.canvasView.mosaicLevel == lvl
                 createMosaicLevelButton(level = lvl, active = selected) {
-                    binding.canvasView.mosaicLevel = lvl
-                    expandedBottomTool = null
-                    renderBottomToolRow(animate = true)
+                    binding.canvasView.applyMosaicLevel(lvl)
+                    refreshActiveExpandOptions(pulsedIndex = lvl - AnnotationCanvasView.MIN_LEVEL)
                 }
             }
         }
@@ -1341,8 +1334,7 @@ class ImageEditorActivity : AppCompatActivity() {
             listOf(
                 createCircularIconButton(R.drawable.ic_tool_number_reset, resetOn, "重计数（下次从1开始）", sizeDp = 42) {
                     binding.canvasView.resetNumberEnabled = !binding.canvasView.resetNumberEnabled
-                    expandedBottomTool = null
-                    renderBottomToolRow(animate = true)
+                    refreshActiveExpandOptions(pulsedIndex = 0)
                 }
             )
         }
