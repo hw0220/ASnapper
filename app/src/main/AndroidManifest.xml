@@ -37,7 +37,8 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.ASnapper.Fullscreen" />
+            android:theme="@style/Theme.ASnapper.Fullscreen"
+            android:windowSoftInputMode="adjustNothing|stateHidden" />
 
         <activity
             android:name=".ocr.OcrResultActivity"

@@ -9,19 +9,25 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PointF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
-import android.widget.EditText
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.asnapper.app.ASnapperApp
@@ -104,6 +110,14 @@ class ImageEditorActivity : AppCompatActivity() {
     private var bottomAnimator: ValueAnimator? = null
     private var lastBottomWidth: Int = -1
 
+    // Inline on-canvas text editor state
+    private var inlineEditText: InlineAnnotationEditText? = null
+    private var inlineEditingExistingLabel: AnnotationCanvasView.Action.TextLabel? = null
+    private var inlineNewBmpTopLeft: PointF? = null
+    private var lastImeVisible: Boolean = false
+    private var currentImeBottom: Int = 0
+    private var inlineEditCommitting: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityImageEditorBinding.inflate(layoutInflater)
@@ -112,6 +126,21 @@ class ImageEditorActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.editorRoot) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+
+            val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            currentImeBottom = imeInsets.bottom
+            if (imeVisible) {
+                lastImeVisible = true
+                adjustCanvasForInlineKeyboard()
+            } else if (lastImeVisible) {
+                lastImeVisible = false
+                if (isInlineTextEditing()) {
+                    commitInlineTextEdit()
+                } else {
+                    resetCanvasKeyboardShift()
+                }
+            }
             insets
         }
 
@@ -133,7 +162,8 @@ class ImageEditorActivity : AppCompatActivity() {
         binding.canvasView.currentColor = palette[0]
         binding.canvasView.strokeLevel = AnnotationCanvasView.DEFAULT_STROKE_LEVEL
         binding.canvasView.onHistoryChanged = { updateUndoRedoButtons(animate = true) }
-        binding.canvasView.onRequestTextInput = { bmpPoint -> showTextInputDialog(bmpPoint) }
+        binding.canvasView.onRequestTextInput = { bmpPoint -> startInlineNewText(bmpPoint) }
+        binding.canvasView.onRequestEditText = { label -> startInlineEditExistingText(label) }
         binding.canvasView.onOutsideDoubleTapUndo = { didUndo ->
             if (didUndo) {
                 Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
@@ -157,7 +187,11 @@ class ImageEditorActivity : AppCompatActivity() {
         }
         binding.canvasView.onToolStateChanged = {
             syncUpperVisibility(animate = true)
-            updateUpperDotStyles()
+            if (upperState == UpperBarState.COLLAPSED) {
+                renderUpperAttrRow(animate = false)
+            } else {
+                updateUpperDotStyles()
+            }
             if (expandedBottomTool != null) {
                 refreshActiveExpandOptions()
             } else {
@@ -170,6 +204,9 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         binding.canvasView.onCanvasTouchStart = {
+            if (isInlineTextEditing()) {
+                commitInlineTextEdit()
+            }
             if (upperState != UpperBarState.COLLAPSED) {
                 upperState = UpperBarState.COLLAPSED
                 renderUpperAttrRow(animate = true)
@@ -184,35 +221,49 @@ class ImageEditorActivity : AppCompatActivity() {
 
     private fun setupTopActions() {
         val app = ASnapperApp.from(this)
-        binding.btnCancel.setOnClickListener { finishCleanly() }
-        binding.btnUndo.setOnClickListener { binding.canvasView.undo() }
-        binding.btnRedo.setOnClickListener { binding.canvasView.redo() }
+        binding.btnCancel.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
+            finishCleanly()
+        }
+        binding.btnUndo.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
+            binding.canvasView.undo()
+        }
+        binding.btnRedo.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
+            binding.canvasView.redo()
+        }
 
         binding.btnOcr.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
             val rendered = binding.canvasView.renderFinalBitmap() ?: return@setOnClickListener
             val saved = app.historyRepo.saveToHistory(rendered, overwritePath = filePath)
             OcrResultActivity.start(this, saved.absolutePath)
         }
 
         binding.btnShare.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
             val rendered = binding.canvasView.renderFinalBitmap() ?: return@setOnClickListener
             app.historyRepo.saveToHistory(rendered, overwritePath = filePath)
             app.historyRepo.shareBitmap(rendered)
         }
 
         binding.btnCopy.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
             val rendered = binding.canvasView.renderFinalBitmap() ?: return@setOnClickListener
             val ok = app.historyRepo.copyBitmapToClipboard(rendered)
             Toast.makeText(this, if (ok) "已复制到剪贴板" else "复制失败", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnSave.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
             val rendered = binding.canvasView.renderFinalBitmap() ?: return@setOnClickListener
             val ok = app.historyRepo.saveBitmapToGallery(rendered)
             Toast.makeText(this, if (ok) "已保存到相册 Pictures/ASnapper" else "保存失败", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnDonePin.setOnClickListener {
+            if (isInlineTextEditing()) commitInlineTextEdit()
             val rendered = binding.canvasView.renderFinalBitmap() ?: return@setOnClickListener
             val saved = app.historyRepo.saveToHistory(rendered, overwritePath = filePath)
             val existingPinId = pinId
@@ -283,6 +334,7 @@ class ImageEditorActivity : AppCompatActivity() {
             }
             UpperBarState.COLOR_EXPANDED -> {
                 binding.canvasView.applyColor(colorInt)
+                syncInlineEditTextStyle()
                 upperState = UpperBarState.COLLAPSED
                 renderUpperAttrRow(animate = true)
             }
@@ -302,6 +354,7 @@ class ImageEditorActivity : AppCompatActivity() {
             }
             UpperBarState.STROKE_EXPANDED -> {
                 binding.canvasView.applyStrokeLevel(level)
+                syncInlineEditTextStyle()
                 upperState = UpperBarState.COLLAPSED
                 renderUpperAttrRow(animate = true)
             }
@@ -808,6 +861,9 @@ class ImageEditorActivity : AppCompatActivity() {
     }
 
     private fun onMainToolClicked(tool: AnnotationCanvasView.Tool) {
+        if (isInlineTextEditing()) {
+            commitInlineTextEdit()
+        }
         if (expandedBottomTool == tool) {
             expandedBottomTool = null
             renderBottomToolRow(animate = true)
@@ -1539,28 +1595,239 @@ class ImageEditorActivity : AppCompatActivity() {
         binding.btnRedo.animate().alpha(redoAlpha).setDuration(150L).start()
     }
 
-    private fun showTextInputDialog(bmpPoint: PointF) {
-        val input = EditText(this).apply {
-            hint = "输入批注文字..."
-            setSingleLine(false)
-            maxLines = 3
+    private fun isInlineTextEditing(): Boolean = inlineEditText != null
+
+    private fun startInlineNewText(bmpPoint: PointF) {
+        if (isInlineTextEditing()) {
+            commitInlineTextEdit()
         }
-        val pad = (20 * density).toInt()
-        val wrapper = LinearLayout(this).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val imgRect = binding.canvasView.getImageDisplayRectCopy()
+        if (imgRect.width() <= 1f || imgRect.height() <= 1f) return
+
+        val textSizePx = binding.canvasView.currentTextSizeViewPx().coerceAtLeast(14f * density)
+        val padX = (textSizePx * 0.24f).toInt().coerceAtLeast((6 * density).toInt())
+        val padY = (textSizePx * 0.18f).toInt().coerceAtLeast((4 * density).toInt())
+        val viewPt = binding.canvasView.bitmapToViewPoint(bmpPoint)
+        val minBoxW = (88f * density).coerceAtMost(imgRect.width().coerceAtLeast(48f * density))
+        val estBoxH = textSizePx * 1.25f + padY * 2f
+
+        val boxLeft = (viewPt.x - padX).coerceIn(imgRect.left, (imgRect.right - minBoxW).coerceAtLeast(imgRect.left))
+        val boxTop = (viewPt.y - estBoxH * 0.5f).coerceIn(imgRect.top, (imgRect.bottom - estBoxH).coerceAtLeast(imgRect.top))
+        val maxBoxW = (imgRect.right - boxLeft).coerceAtLeast(minBoxW).toInt()
+
+        inlineEditingExistingLabel = null
+        inlineNewBmpTopLeft = binding.canvasView.viewToBitmapPointPublic(boxLeft + padX, boxTop + padY)
+        showInlineEditOverlay(
+            initialText = "",
+            boxLeft = boxLeft,
+            boxTop = boxTop,
+            minBoxW = minBoxW.toInt(),
+            maxBoxW = maxBoxW,
+            padX = padX,
+            padY = padY,
+            textSizePx = textSizePx,
+            textColor = binding.canvasView.currentColor,
+            whiteStroke = binding.canvasView.textWhiteStrokeEnabled
+        )
+    }
+
+    private fun startInlineEditExistingText(label: AnnotationCanvasView.Action.TextLabel) {
+        if (isInlineTextEditing()) {
+            commitInlineTextEdit()
         }
-        AlertDialog.Builder(this)
-            .setTitle("添加文字批注")
-            .setView(wrapper)
-            .setPositiveButton("添加") { _, _ ->
-                val text = input.text?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    binding.canvasView.addTextAnnotation(text, bmpPoint)
-                }
+        val imgRect = binding.canvasView.getImageDisplayRectCopy()
+        if (imgRect.width() <= 1f || imgRect.height() <= 1f) return
+
+        val boxRect = binding.canvasView.getTextBoxViewRect(label)
+        val textSizePx = binding.canvasView.textSizeViewPxFor(label).coerceAtLeast(14f * density)
+        val padX = (textSizePx * 0.24f).toInt().coerceAtLeast((6 * density).toInt())
+        val padY = (textSizePx * 0.18f).toInt().coerceAtLeast((4 * density).toInt())
+        val minBoxW = maxOf(88f * density, boxRect.width()).coerceAtMost(imgRect.width().coerceAtLeast(48f * density))
+        val boxLeft = boxRect.left.coerceIn(imgRect.left, (imgRect.right - minBoxW).coerceAtLeast(imgRect.left))
+        val boxTop = boxRect.top.coerceIn(imgRect.top, (imgRect.bottom - boxRect.height()).coerceAtLeast(imgRect.top))
+        val maxBoxW = (imgRect.right - boxLeft).coerceAtLeast(minBoxW).toInt()
+
+        inlineEditingExistingLabel = label
+        inlineNewBmpTopLeft = null
+        binding.canvasView.hiddenEditingText = label
+        showInlineEditOverlay(
+            initialText = label.text,
+            boxLeft = boxLeft,
+            boxTop = boxTop,
+            minBoxW = minBoxW.toInt(),
+            maxBoxW = maxBoxW,
+            padX = padX,
+            padY = padY,
+            textSizePx = textSizePx,
+            textColor = label.color,
+            whiteStroke = label.hasWhiteStroke
+        )
+    }
+
+    private fun showInlineEditOverlay(
+        initialText: String,
+        boxLeft: Float,
+        boxTop: Float,
+        minBoxW: Int,
+        maxBoxW: Int,
+        padX: Int,
+        padY: Int,
+        textSizePx: Float,
+        textColor: Int,
+        whiteStroke: Boolean
+    ) {
+        if (upperState != UpperBarState.COLLAPSED) {
+            upperState = UpperBarState.COLLAPSED
+            renderUpperAttrRow(animate = true)
+        }
+        val edit = InlineAnnotationEditText(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START or Gravity.TOP
+            )
+            translationX = boxLeft
+            translationY = boxTop
+            minWidth = minBoxW
+            maxWidth = maxBoxW
+            setPadding(padX, padY, padX, padY)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.TRANSPARENT)
+                setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#22A5F7"))
             }
-            .setNegativeButton("取消", null)
-            .show()
+            textCursorDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setSize((2f * density).toInt().coerceAtLeast(2), (textSizePx * 1.08f).toInt().coerceAtLeast(12))
+                setColor(Color.parseColor("#22A5F7"))
+            }
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            setLineSpacing(0f, 1.16f)
+            gravity = Gravity.START or Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            if (whiteStroke) {
+                setShadowLayer(maxOf(2f, textSizePx * 0.10f), 0f, 0f, Color.WHITE)
+            }
+            if (initialText.isNotEmpty()) {
+                setText(initialText)
+                setSelection(initialText.length)
+            }
+            onImeBackPressed = { commitInlineTextEdit() }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    post { adjustCanvasForInlineKeyboard() }
+                }
+            })
+        }
+
+        inlineEditCommitting = false
+        inlineEditText = edit
+        binding.canvasView.isInlineTextEditing = true
+        binding.canvasContainer.addView(edit)
+
+        edit.post {
+            edit.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+            adjustCanvasForInlineKeyboard()
+        }
+    }
+
+    private fun syncInlineEditTextStyle() {
+        val edit = inlineEditText ?: return
+        val existing = inlineEditingExistingLabel
+        val color = existing?.color ?: binding.canvasView.currentColor
+        val sizePx = (if (existing != null) {
+            binding.canvasView.textSizeViewPxFor(existing)
+        } else {
+            binding.canvasView.currentTextSizeViewPx()
+        }).coerceAtLeast(14f * density)
+        val whiteStroke = existing?.hasWhiteStroke ?: binding.canvasView.textWhiteStrokeEnabled
+
+        edit.setTextColor(color)
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx)
+        if (whiteStroke) {
+            edit.setShadowLayer(maxOf(2f, sizePx * 0.10f), 0f, 0f, Color.WHITE)
+        } else {
+            edit.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
+        edit.post { adjustCanvasForInlineKeyboard() }
+    }
+
+    private fun adjustCanvasForInlineKeyboard() {
+        val edit = inlineEditText ?: return
+        if (currentImeBottom <= 0) return
+        val decorHeight = window?.decorView?.height ?: binding.editorRoot.height
+        if (decorHeight <= 0) return
+
+        val loc = IntArray(2)
+        edit.getLocationInWindow(loc)
+        val editBottomOnScreen = loc[1] + edit.height - binding.canvasContainer.translationY
+        val safeBottom = decorHeight - currentImeBottom - (18f * density)
+        val neededShift = (safeBottom - editBottomOnScreen).coerceAtMost(0f)
+        if (abs(binding.canvasContainer.translationY - neededShift) > 1f) {
+            binding.canvasContainer.animate()
+                .translationY(neededShift)
+                .setDuration(160L)
+                .setInterpolator(fluidInterpolator)
+                .start()
+        }
+    }
+
+    private fun resetCanvasKeyboardShift() {
+        if (binding.canvasContainer.translationY != 0f) {
+            binding.canvasContainer.animate()
+                .translationY(0f)
+                .setDuration(180L)
+                .setInterpolator(fluidInterpolator)
+                .start()
+        }
+    }
+
+    private fun commitInlineTextEdit() {
+        if (inlineEditCommitting) return
+        val edit = inlineEditText ?: return
+        inlineEditCommitting = true
+
+        val text = edit.text?.toString().orEmpty()
+        val existing = inlineEditingExistingLabel
+        val newTopLeft = inlineNewBmpTopLeft
+
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(edit.windowToken, 0)
+
+        binding.canvasContainer.removeView(edit)
+        inlineEditText = null
+        inlineEditingExistingLabel = null
+        inlineNewBmpTopLeft = null
+        binding.canvasView.isInlineTextEditing = false
+        binding.canvasView.hiddenEditingText = null
+        resetCanvasKeyboardShift()
+
+        if (existing != null) {
+            binding.canvasView.updateTextAnnotationContent(existing, text)
+        } else if (newTopLeft != null && text.isNotBlank()) {
+            binding.canvasView.addTextAnnotation(text, newTopLeft, selectImmediately = true)
+        }
+        inlineEditCommitting = false
+    }
+
+    private class InlineAnnotationEditText(context: Context) : AppCompatEditText(context) {
+        var onImeBackPressed: (() -> Unit)? = null
+
+        override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
+            if (keyCode == KeyEvent.KEYCODE_BACK && event?.action == KeyEvent.ACTION_UP) {
+                onImeBackPressed?.invoke()
+                return true
+            }
+            return super.onKeyPreIme(keyCode, event)
+        }
     }
 
     private fun finishCleanly() {
@@ -1573,6 +1840,10 @@ class ImageEditorActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (isInlineTextEditing()) {
+            commitInlineTextEdit()
+            return
+        }
         if (binding.canvasView.hasSelectedAction) {
             binding.canvasView.clearSelection()
             return
@@ -1590,6 +1861,11 @@ class ImageEditorActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        inlineEditText?.let {
+            binding.canvasContainer.removeView(it)
+            inlineEditText = null
+        }
+        binding.canvasContainer.animate().cancel()
         upperAnimator?.cancel()
         bottomAnimator?.cancel()
         binding.upperAttrRow.animate().cancel()

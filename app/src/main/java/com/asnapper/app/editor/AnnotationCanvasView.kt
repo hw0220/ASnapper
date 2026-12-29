@@ -22,6 +22,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -48,9 +49,32 @@ class AnnotationCanvasView @JvmOverloads constructor(
         SOLID, HOLLOW
     }
 
+    private enum class ArrowHandle {
+        START, END
+    }
+
+    private data class ArrowGeometry(
+        val path: Path,
+        val headLen: Float,
+        val headHalfW: Float,
+        val sizeRatio: Float
+    )
+
     enum class ShapeKind {
         RECT, OVAL
     }
+
+    private enum class ShapeCorner {
+        TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT
+    }
+
+    private data class TextLayoutResult(
+        val lines: List<String>,
+        val contentWidth: Float,
+        val contentHeight: Float,
+        val lineStep: Float,
+        val firstLineAscent: Float
+    )
 
     enum class PenMode {
         NORMAL, HIGHLIGHTER
@@ -87,12 +111,13 @@ class AnnotationCanvasView @JvmOverloads constructor(
         ) : Action()
 
         data class TextLabel(
-            val text: String,
+            var text: String,
             val position: PointF,
             var color: Int,
             var textSizeBmp: Float,
             var strokeLevel: Int,
-            var hasWhiteStroke: Boolean
+            var hasWhiteStroke: Boolean,
+            var maxWidthRatio: Float = 0f
         ) : Action()
 
         data class MosaicRect(
@@ -142,15 +167,41 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
         data class ResizeText(
             val label: Action.TextLabel,
+            val oldPos: PointF,
             val oldSize: Float,
-            val oldPosY: Float,
+            val oldMaxWidthRatio: Float,
+            val oldStrokeLevel: Int,
+            val newPos: PointF,
             val newSize: Float,
-            val newPosY: Float
+            val newMaxWidthRatio: Float,
+            val newStrokeLevel: Int
+        ) : HistoryOp()
+
+        data class EditTextContent(
+            val label: Action.TextLabel,
+            val oldText: String,
+            val newText: String
+        ) : HistoryOp()
+
+        data class EditArrowEndpoints(
+            val arrow: Action.Arrow,
+            val oldStart: PointF,
+            val oldEnd: PointF,
+            val newStart: PointF,
+            val newEnd: PointF
+        ) : HistoryOp()
+
+        data class EditShapeBounds(
+            val shape: Action.Shape,
+            val oldStart: PointF,
+            val oldEnd: PointF,
+            val newStart: PointF,
+            val newEnd: PointF
         ) : HistoryOp()
     }
 
     private enum class InteractionMode {
-        NONE, DRAW, MOVE_ACTION, RESIZE_TEXT, ZOOM_PAN, OUTSIDE, EXIT_SECOND_EDIT
+        NONE, DRAW, MOVE_ACTION, EDIT_ARROW_ENDPOINT, EDIT_SHAPE_CORNER, RESIZE_TEXT, ZOOM_PAN, OUTSIDE, EXIT_SECOND_EDIT
     }
 
     var currentTool: Tool = Tool.ARROW
@@ -170,11 +221,22 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
     var onHistoryChanged: (() -> Unit)? = null
     var onRequestTextInput: ((PointF) -> Unit)? = null
+    var onRequestEditText: ((Action.TextLabel) -> Unit)? = null
     var onOutsideDoubleTapUndo: ((Boolean) -> Unit)? = null
     var onCanvasTouchStart: (() -> Unit)? = null
     var onSelectionChanged: ((Action?) -> Unit)? = null
     var onNumberStateChanged: (() -> Unit)? = null
     var onToolStateChanged: (() -> Unit)? = null
+
+    /** True while an inline EditText overlay is actively editing text on top of the canvas. */
+    var isInlineTextEditing: Boolean = false
+
+    /** Existing text label temporarily hidden on canvas while being re-edited inline. */
+    var hiddenEditingText: Action.TextLabel? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
 
     val hasSelectedAction: Boolean
         get() = selectedAction != null
@@ -205,14 +267,36 @@ class AnnotationCanvasView @JvmOverloads constructor(
     private val lastMoveBmp = PointF()
     private var moveAccumDx = 0f
     private var moveAccumDy = 0f
+    private var moveTargetWasAlreadySelected = false
+    private var downViewX = 0f
+    private var downViewY = 0f
+    private var maxDragViewDist = 0f
+
+    private var editingArrow: Action.Arrow? = null
+    private var editingArrowHandle: ArrowHandle? = null
+    private val arrowEditStartBefore = PointF()
+    private val arrowEditEndBefore = PointF()
+    private var arrowHandleGrabOffsetX = 0f
+    private var arrowHandleGrabOffsetY = 0f
+
+    private var editingShape: Action.Shape? = null
+    private var editingShapeCorner: ShapeCorner? = null
+    private val shapeEditStartBefore = PointF()
+    private val shapeEditEndBefore = PointF()
+    private var shapeFixedAnchorX = 0f
+    private var shapeFixedAnchorY = 0f
+    private var shapeHandleGrabOffsetX = 0f
+    private var shapeHandleGrabOffsetY = 0f
 
     private var resizingText: Action.TextLabel? = null
     private var resizeAnchorX = 0f
     private var resizeAnchorY = 0f
-    private var resizeStartDist = 1f
+    private val resizeStartPos = PointF()
     private var resizeStartSize = 32f
-    private var resizeStartPosY = 0f
-    private var resizeStartTopOffsetRatio = 0f
+    private var resizeStartMaxWidthRatio = 0f
+    private var resizeStartStrokeLevel = DEFAULT_STROKE_LEVEL
+    private var textHandleGrabOffsetX = 0f
+    private var textHandleGrabOffsetY = 0f
 
     private var lastPanFocusX = 0f
     private var lastPanFocusY = 0f
@@ -231,6 +315,38 @@ class AnnotationCanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private val textMeasurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private val shapeSelectWhiteLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3.6f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val shapeSelectBlueLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22A5F7")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val shapeSelectGuideBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(145, 34, 165, 247)
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+
+    private val textSelectBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22A5F7")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * density
     }
 
     private val mosaicPreviewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -276,23 +392,41 @@ class AnnotationCanvasView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
-    private val textHandleBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2F7CF6")
+    // Arrow 2nd-edit outer contour & interactive endpoint handles
+    private val arrowSelectOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22A5F7")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val arrowSelectGapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val arrowHollowMeasurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val arrowHandleShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(56, 15, 23, 42)
         style = Paint.Style.FILL
     }
 
-    private val textHandleBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = 1.6f * density
+    private val arrowHandleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22A5F7")
+        style = Paint.Style.FILL
     }
 
-    private val textHandleIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val arrowHandleBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
-        strokeWidth = 1.7f * density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 2.0f * density
     }
 
     private val scaleDetector = ScaleGestureDetector(
@@ -409,6 +543,11 @@ class AnnotationCanvasView @JvmOverloads constructor(
         if (selectedAction != null) {
             selectedAction = null
             lastCreatedAction = null
+            editingArrow = null
+            editingArrowHandle = null
+            editingShape = null
+            editingShapeCorner = null
+            resizingText = null
             invalidate()
             onSelectionChanged?.invoke(null)
         }
@@ -732,23 +871,125 @@ class AnnotationCanvasView @JvmOverloads constructor(
         }
     }
 
-    fun addTextAnnotation(text: String, bmpPoint: PointF) {
-        val bmp = baseBitmap ?: return
-        val baseSize = max(28f, min(bmp.width, bmp.height) * 0.042f) * strokeScaleForLevel()
+    fun bitmapToViewPoint(bmpPoint: PointF): PointF {
+        val pts = floatArrayOf(bmpPoint.x, bmpPoint.y)
+        bmpToViewMatrix.mapPoints(pts)
+        return PointF(pts[0], pts[1])
+    }
+
+    fun viewToBitmapPointPublic(vx: Float, vy: Float, clampToBitmap: Boolean = true): PointF =
+        viewToBitmapPoint(vx, vy, clampToBitmap)
+
+    fun getImageDisplayRectCopy(): RectF = RectF(imageDisplayRect)
+
+    fun baseUnitTextSizeBmp(): Float {
+        val bmp = baseBitmap ?: return 36f
+        return max(28f, min(bmp.width, bmp.height) * 0.042f)
+    }
+
+    fun currentTextSizeBmp(): Float = baseUnitTextSizeBmp() * strokeScaleForLevel()
+
+    fun currentTextSizeViewPx(): Float = currentTextSizeBmp() * (baseScale * userZoom)
+
+    fun textSizeViewPxFor(label: Action.TextLabel): Float = label.textSizeBmp * (baseScale * userZoom)
+
+    fun getTextBoxViewRect(label: Action.TextLabel): RectF {
+        val bmpRect = getTextBoundsBmp(label)
+        val viewRect = RectF()
+        bmpToViewMatrix.mapRect(viewRect, bmpRect)
+        return viewRect
+    }
+
+    fun getTextContentTopLeftView(label: Action.TextLabel): PointF =
+        bitmapToViewPoint(label.position)
+
+    private fun nearestStrokeLevelForTextSize(textSizeBmp: Float): Int {
+        val unit = baseUnitTextSizeBmp()
+        var bestLevel = DEFAULT_STROKE_LEVEL
+        var bestDiff = Float.MAX_VALUE
+        for (lvl in MIN_LEVEL..MAX_LEVEL) {
+            val diff = abs(textSizeBmp - unit * strokeScaleForLevel(lvl))
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestLevel = lvl
+            }
+        }
+        return bestLevel
+    }
+
+    fun addTextAnnotation(
+        text: String,
+        bmpTopLeft: PointF,
+        selectImmediately: Boolean = true
+    ): Action.TextLabel? {
+        val bmp = baseBitmap ?: return null
+        val cleaned = text.trimEnd('\n', '\r')
+        if (cleaned.isBlank()) return null
+        val baseSize = currentTextSizeBmp()
         val label = Action.TextLabel(
-            text = text,
-            position = PointF(bmpPoint.x, bmpPoint.y),
+            text = cleaned,
+            position = PointF(
+                bmpTopLeft.x.coerceIn(0f, bmp.width.toFloat()),
+                bmpTopLeft.y.coerceIn(0f, bmp.height.toFloat())
+            ),
             color = currentColor,
             textSizeBmp = baseSize,
             strokeLevel = strokeLevel,
-            hasWhiteStroke = textWhiteStrokeEnabled
+            hasWhiteStroke = textWhiteStrokeEnabled,
+            maxWidthRatio = 0f
         )
         actions.add(label)
         lastCreatedAction = label
         undoStack.add(HistoryOp.Add(label, nextNumberValue, resetNumberEnabled, nextNumberValue))
         redoStack.clear()
+        if (selectImmediately) {
+            selectedAction = label
+            syncToolStateFromSelected(label)
+        }
         invalidate()
+        if (selectImmediately) {
+            onSelectionChanged?.invoke(label)
+        }
         onHistoryChanged?.invoke()
+        return label
+    }
+
+    fun updateTextAnnotationContent(label: Action.TextLabel, newText: String) {
+        val cleaned = newText.trimEnd('\n', '\r')
+        if (cleaned.isBlank()) {
+            val idx = actions.indexOf(label)
+            if (idx >= 0) {
+                actions.removeAt(idx)
+                undoStack.add(HistoryOp.Delete(label, idx))
+                redoStack.clear()
+            }
+            if (selectedAction === label) {
+                selectedAction = null
+                onSelectionChanged?.invoke(null)
+            }
+            if (lastCreatedAction === label) {
+                lastCreatedAction = null
+            }
+            invalidate()
+            onHistoryChanged?.invoke()
+            return
+        }
+        val oldText = label.text
+        if (cleaned != oldText) {
+            label.text = cleaned
+            undoStack.add(HistoryOp.EditTextContent(label, oldText, cleaned))
+            redoStack.clear()
+            onHistoryChanged?.invoke()
+        }
+        if (actions.contains(label)) {
+            val changed = selectedAction !== label
+            selectedAction = label
+            syncToolStateFromSelected(label)
+            invalidate()
+            if (changed) onSelectionChanged?.invoke(label)
+        } else {
+            invalidate()
+        }
     }
 
     private fun addNumberBadge(bmpPoint: PointF) {
@@ -816,8 +1057,25 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
             }
             is HistoryOp.ResizeText -> {
+                op.label.position.set(op.oldPos)
                 op.label.textSizeBmp = op.oldSize
-                op.label.position.y = op.oldPosY
+                op.label.maxWidthRatio = op.oldMaxWidthRatio
+                op.label.strokeLevel = op.oldStrokeLevel
+                if (selectedAction === op.label || lastCreatedAction === op.label) {
+                    syncToolStateFromSelected(op.label)
+                    toolStateSynced = true
+                }
+            }
+            is HistoryOp.EditTextContent -> {
+                op.label.text = op.oldText
+            }
+            is HistoryOp.EditArrowEndpoints -> {
+                op.arrow.start.set(op.oldStart)
+                op.arrow.end.set(op.oldEnd)
+            }
+            is HistoryOp.EditShapeBounds -> {
+                op.shape.start.set(op.oldStart)
+                op.shape.end.set(op.oldEnd)
             }
         }
         redoStack.add(op)
@@ -869,8 +1127,25 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
             }
             is HistoryOp.ResizeText -> {
+                op.label.position.set(op.newPos)
                 op.label.textSizeBmp = op.newSize
-                op.label.position.y = op.newPosY
+                op.label.maxWidthRatio = op.newMaxWidthRatio
+                op.label.strokeLevel = op.newStrokeLevel
+                if (selectedAction === op.label || lastCreatedAction === op.label) {
+                    syncToolStateFromSelected(op.label)
+                    toolStateSynced = true
+                }
+            }
+            is HistoryOp.EditTextContent -> {
+                op.label.text = op.newText
+            }
+            is HistoryOp.EditArrowEndpoints -> {
+                op.arrow.start.set(op.newStart)
+                op.arrow.end.set(op.newEnd)
+            }
+            is HistoryOp.EditShapeBounds -> {
+                op.shape.start.set(op.newStart)
+                op.shape.end.set(op.newEnd)
             }
         }
         undoStack.add(op)
@@ -1017,42 +1292,178 @@ class AnnotationCanvasView @JvmOverloads constructor(
         }
     }
 
-    private fun getTextBoundsBmp(label: Action.TextLabel): RectF {
-        drawPaint.reset()
-        drawPaint.isAntiAlias = true
-        drawPaint.textSize = label.textSizeBmp
-        drawPaint.typeface = Typeface.DEFAULT_BOLD
-        val textW = drawPaint.measureText(label.text)
-        val fm = drawPaint.fontMetrics
-        val padX = label.textSizeBmp * 0.24f
-        val padY = label.textSizeBmp * 0.16f
-        return RectF(
-            label.position.x - padX,
-            label.position.y + fm.ascent - padY,
-            label.position.x + textW + padX,
-            label.position.y + fm.descent + padY
+    private fun layoutText(
+        text: String,
+        textSizeBmp: Float,
+        maxWidthRatio: Float
+    ): TextLayoutResult {
+        textMeasurePaint.textSize = textSizeBmp
+        val fm = textMeasurePaint.fontMetrics
+        val singleLineH = (fm.descent - fm.ascent).coerceAtLeast(textSizeBmp)
+        val lineStep = singleLineH * 1.16f
+        val bmpW = baseBitmap?.width?.toFloat() ?: 2000f
+        val effectiveMaxW = if (maxWidthRatio > 0f) {
+            (maxWidthRatio * textSizeBmp).coerceAtLeast(textSizeBmp * 0.6f)
+        } else {
+            (bmpW * 0.94f).coerceAtLeast(textSizeBmp * 2f)
+        }
+
+        val lines = mutableListOf<String>()
+        val paragraphs = text.split('\n')
+        for (para in paragraphs) {
+            if (para.isEmpty()) {
+                lines.add("")
+                continue
+            }
+            var remaining = para
+            while (remaining.isNotEmpty()) {
+                var count = textMeasurePaint.breakText(remaining, true, effectiveMaxW, null)
+                if (count <= 0) {
+                    count = Character.charCount(Character.codePointAt(remaining, 0))
+                } else if (count < remaining.length) {
+                    val prevCh = remaining[count - 1]
+                    val nextCh = remaining[count]
+                    if (prevCh.code < 128 && nextCh.code < 128 && prevCh.isLetterOrDigit() && nextCh.isLetterOrDigit()) {
+                        val spaceIdx = remaining.lastIndexOf(' ', count - 1)
+                        if (spaceIdx > 0) {
+                            count = spaceIdx + 1
+                        }
+                    }
+                }
+                val slice = remaining.substring(0, count)
+                lines.add(if (count < remaining.length) slice.trimEnd(' ') else slice)
+                remaining = remaining.substring(count)
+            }
+        }
+        if (lines.isEmpty()) {
+            lines.add("")
+        }
+        var maxLineW = textSizeBmp * 0.55f
+        for (line in lines) {
+            val w = textMeasurePaint.measureText(line)
+            if (w > maxLineW) maxLineW = w
+        }
+        val contentHeight = singleLineH + (lines.size - 1) * lineStep
+        return TextLayoutResult(
+            lines = lines,
+            contentWidth = maxLineW,
+            contentHeight = contentHeight,
+            lineStep = lineStep,
+            firstLineAscent = fm.ascent
         )
     }
 
-    private fun hitTestTextResizeHandle(vx: Float, vy: Float): Action.TextLabel? {
-        val hitRadius = 22f * density
-        val viewRect = RectF()
-        val ordered = buildList {
-            (selectedAction as? Action.TextLabel)?.let { add(it) }
-            for (i in actions.lastIndex downTo 0) {
-                val a = actions[i]
-                if (a is Action.TextLabel && a !== selectedAction) add(a)
+    private fun getTextBoundsBmp(label: Action.TextLabel): RectF {
+        val layout = layoutText(label.text, label.textSizeBmp, label.maxWidthRatio)
+        val padX = label.textSizeBmp * TEXT_PAD_X_RATIO
+        val padY = label.textSizeBmp * TEXT_PAD_Y_RATIO
+        return RectF(
+            label.position.x - padX,
+            label.position.y - padY,
+            label.position.x + layout.contentWidth + padX,
+            label.position.y + layout.contentHeight + padY
+        )
+    }
+
+    private fun solveTextResizeAndWrap(
+        label: Action.TextLabel,
+        targetW: Float,
+        targetH: Float,
+        bmp: Bitmap
+    ) {
+        val refSize = 100f
+        textMeasurePaint.textSize = refSize
+        val text = label.text
+
+        var minCharW = refSize * 0.55f
+        var i = 0
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            val charCount = Character.charCount(cp)
+            val ch = text.substring(i, i + charCount)
+            if (ch != "\n" && ch != "\r") {
+                val w = textMeasurePaint.measureText(ch)
+                if (w > minCharW) minCharW = w
+            }
+            i += charCount
+        }
+
+        val naturalLayout = layoutText(text, refSize, 0f)
+        val naturalMaxW = naturalLayout.contentWidth
+        val targetAspect = (targetW / targetH.coerceAtLeast(1f)).coerceIn(0.08f, 30f)
+
+        val currentLineCount = layoutText(text, refSize, label.maxWidthRatio).lines.size
+
+        val candidateRatios = mutableListOf<Float>()
+        candidateRatios.add(0f)
+        if (label.maxWidthRatio > 0f) {
+            candidateRatios.add(label.maxWidthRatio)
+        }
+        val minRatio = (minCharW / refSize) * 1.05f
+        val maxRatio = (naturalMaxW / refSize) * 1.02f
+        if (maxRatio > minRatio * 1.05f) {
+            val steps = 18
+            val logMin = ln(minRatio.toDouble())
+            val logMax = ln(maxRatio.toDouble())
+            for (s in 0..steps) {
+                val frac = s.toFloat() / steps
+                val ratio = kotlin.math.exp(logMin + (logMax - logMin) * frac).toFloat()
+                candidateRatios.add(ratio)
             }
         }
-        for (label in ordered) {
-            val bmpRect = getTextBoundsBmp(label)
-            bmpToViewMatrix.mapRect(viewRect, bmpRect)
-            val dist = hypot((vx - viewRect.right).toDouble(), (vy - viewRect.bottom).toDouble()).toFloat()
-            if (dist <= hitRadius) {
-                return label
+
+        var bestRatio = 0f
+        var bestBoxRefW = naturalLayout.contentWidth + refSize * (TEXT_PAD_X_RATIO * 2f)
+        var bestBoxRefH = naturalLayout.contentHeight + refSize * (TEXT_PAD_Y_RATIO * 2f)
+        var bestScore = Float.MAX_VALUE
+
+        for (ratio in candidateRatios) {
+            val lay = layoutText(text, refSize, ratio)
+            val boxW = lay.contentWidth + refSize * (TEXT_PAD_X_RATIO * 2f)
+            val boxH = lay.contentHeight + refSize * (TEXT_PAD_Y_RATIO * 2f)
+            val candAspect = boxW / boxH.coerceAtLeast(1f)
+            var score = abs(ln((candAspect / targetAspect).toDouble())).toFloat()
+            if (lay.lines.size == currentLineCount) {
+                score -= 0.08f
+            }
+            if (score < bestScore) {
+                bestScore = score
+                bestBoxRefW = boxW
+                bestBoxRefH = boxH
+                bestRatio = if (lay.lines.size == naturalLayout.lines.size &&
+                    abs(lay.contentWidth - naturalLayout.contentWidth) < refSize * 0.15f
+                ) {
+                    0f
+                } else {
+                    (lay.contentWidth / refSize) * 1.03f
+                }
             }
         }
-        return null
+
+        val targetDiag = hypot(targetW.toDouble(), targetH.toDouble()).toFloat()
+        val refDiag = hypot(bestBoxRefW.toDouble(), bestBoxRefH.toDouble()).toFloat().coerceAtLeast(1f)
+        val minSize = max(18f, min(bmp.width, bmp.height) * 0.022f)
+        val maxSize = max(140f, min(bmp.width, bmp.height) * 0.36f)
+        val newSize = (refSize * (targetDiag / refDiag)).coerceIn(minSize, maxSize)
+
+        label.textSizeBmp = newSize
+        label.maxWidthRatio = bestRatio
+
+        val syncedLevel = nearestStrokeLevelForTextSize(newSize)
+        if (syncedLevel != label.strokeLevel || syncedLevel != strokeLevel) {
+            label.strokeLevel = syncedLevel
+            strokeLevel = syncedLevel
+            onToolStateChanged?.invoke()
+        }
+    }
+
+    private fun hitTestSelectedTextResizeHandle(vx: Float, vy: Float): Action.TextLabel? {
+        val label = selectedAction as? Action.TextLabel ?: return null
+        if (!actions.contains(label) || label === hiddenEditingText) return null
+        val hitRadius = CONTROL_HANDLE_HIT_RADIUS_DP * density
+        val viewRect = getTextBoxViewRect(label)
+        val dist = hypot((vx - viewRect.right).toDouble(), (vy - viewRect.bottom).toDouble()).toFloat()
+        return if (dist <= hitRadius) label else null
     }
 
     private fun hitTestMovableAction(bmpPt: PointF): Action? {
@@ -1060,10 +1471,10 @@ class AnnotationCanvasView @JvmOverloads constructor(
         val hitSlopBmp = (14f * density) / totalScale
 
         val candidates = buildList {
-            selectedAction?.let { if (isActionMovable(it) && actions.contains(it)) add(it) }
+            selectedAction?.let { if (it !== hiddenEditingText && isActionMovable(it) && actions.contains(it)) add(it) }
             for (i in actions.lastIndex downTo 0) {
                 val a = actions[i]
-                if (isActionMovable(a) && a !== selectedAction) add(a)
+                if (a !== hiddenEditingText && isActionMovable(a) && a !== selectedAction) add(a)
             }
         }
         for (action in candidates) {
@@ -1091,8 +1502,21 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 dist <= action.radiusBmp + hitSlopBmp * 0.65f
             }
             is Action.Arrow -> {
-                val tol = max(hitSlopBmp, action.strokeWidthBmp * 1.1f)
-                distancePointToSegment(pt.x, pt.y, action.start.x, action.start.y, action.end.x, action.end.y) <= tol
+                val shaftTol = max(hitSlopBmp, action.strokeWidthBmp * 1.25f)
+                if (distancePointToSegment(pt.x, pt.y, action.start.x, action.start.y, action.end.x, action.end.y) <= shaftTol) {
+                    return true
+                }
+                val dx = action.end.x - action.start.x
+                val dy = action.end.y - action.start.y
+                val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                if (len < 4f) return false
+                val headLen = min(len * 0.48f, max(action.strokeWidthBmp * 5.2f, 28f))
+                val headHalfW = headLen * 0.54f
+                val ux = dx / len
+                val uy = dy / len
+                val headBaseX = action.end.x - ux * headLen
+                val headBaseY = action.end.y - uy * headLen
+                distancePointToSegment(pt.x, pt.y, headBaseX, headBaseY, action.end.x, action.end.y) <= headHalfW + hitSlopBmp * 0.55f
             }
             is Action.Shape -> {
                 val rect = RectF(
@@ -1179,6 +1603,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         canvas.drawBitmap(bmp, 0f, 0f, null)
 
         for (action in actions) {
+            if (action === hiddenEditingText) continue
             drawActionOnBitmapCanvas(canvas, action, isActivePreview = false)
         }
         activeAction?.let { drawActionOnBitmapCanvas(canvas, it, isActivePreview = true) }
@@ -1186,20 +1611,10 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
         canvas.drawRect(imageDisplayRect, imageBorderPaint)
 
-        // 2nd Edit State visual: light-blue centerline inside the selected annotation (NO dashed box)
+        // 2nd Edit State visual for selected annotation
         val sel = selectedAction
-        if (sel != null && actions.contains(sel)) {
+        if (sel != null && actions.contains(sel) && sel !== hiddenEditingText) {
             drawSecondEditCenterLine(canvas, sel)
-        }
-
-        // Bottom-right resize handle for text annotations (no dashed box)
-        val viewRect = RectF()
-        for (action in actions) {
-            if (action is Action.TextLabel) {
-                val bmpRect = getTextBoundsBmp(action)
-                bmpToViewMatrix.mapRect(viewRect, bmpRect)
-                drawTextResizeHandle(canvas, viewRect.right, viewRect.bottom, action === selectedAction)
-            }
         }
     }
 
@@ -1219,53 +1634,15 @@ class AnnotationCanvasView @JvmOverloads constructor(
             }
 
             is Action.Arrow -> {
-                val pts = floatArrayOf(action.start.x, action.start.y, action.end.x, action.end.y)
-                bmpToViewMatrix.mapPoints(pts)
-                canvas.drawLine(pts[0], pts[1], pts[2], pts[3], editCenterHaloPaint)
-                canvas.drawLine(pts[0], pts[1], pts[2], pts[3], editCenterLinePaint)
-                val dotR = 3.5f * density
-                canvas.drawCircle(pts[0], pts[1], dotR, editCenterDotPaint)
-                canvas.drawCircle(pts[2], pts[3], dotR, editCenterDotPaint)
+                drawArrowSelectionOverlay(canvas, action)
             }
 
             is Action.Shape -> {
-                val bmpRect = RectF(
-                    min(action.start.x, action.end.x),
-                    min(action.start.y, action.end.y),
-                    max(action.start.x, action.end.x),
-                    max(action.start.y, action.end.y)
-                )
-                val viewRect = RectF()
-                bmpToViewMatrix.mapRect(viewRect, bmpRect)
-                if (action.filled) {
-                    val insetX = min(viewRect.width() * 0.18f, 16f * density)
-                    val cy = viewRect.centerY()
-                    val x1 = (viewRect.left + insetX).coerceAtMost(viewRect.centerX())
-                    val x2 = (viewRect.right - insetX).coerceAtLeast(viewRect.centerX())
-                    canvas.drawLine(x1, cy, x2, cy, editCenterHaloPaint)
-                    canvas.drawLine(x1, cy, x2, cy, editCenterLinePaint)
-                    canvas.drawCircle(viewRect.centerX(), cy, 3.5f * density, editCenterDotPaint)
-                } else {
-                    when (action.kind) {
-                        ShapeKind.RECT -> {
-                            canvas.drawRect(viewRect, editCenterHaloPaint)
-                            canvas.drawRect(viewRect, editCenterLinePaint)
-                        }
-                        ShapeKind.OVAL -> {
-                            canvas.drawOval(viewRect, editCenterHaloPaint)
-                            canvas.drawOval(viewRect, editCenterLinePaint)
-                        }
-                    }
-                }
+                drawShapeSelectionOverlay(canvas, action)
             }
 
             is Action.TextLabel -> {
-                val bmpRect = getTextBoundsBmp(action)
-                val viewRect = RectF()
-                bmpToViewMatrix.mapRect(viewRect, bmpRect)
-                val cy = viewRect.centerY()
-                canvas.drawLine(viewRect.left, cy, viewRect.right, cy, editCenterHaloPaint)
-                canvas.drawLine(viewRect.left, cy, viewRect.right, cy, editCenterLinePaint)
+                drawTextSelectionOverlay(canvas, action)
             }
 
             is Action.NumberBadge -> {
@@ -1281,19 +1658,98 @@ class AnnotationCanvasView @JvmOverloads constructor(
         }
     }
 
-    private fun drawTextResizeHandle(canvas: Canvas, cx: Float, cy: Float, highlighted: Boolean) {
-        val r = 11f * density
-        textHandleBgPaint.color = if (highlighted) Color.parseColor("#38BDF8") else Color.parseColor("#475569")
-        canvas.drawCircle(cx, cy, r, textHandleBgPaint)
-        canvas.drawCircle(cx, cy, r, textHandleBorderPaint)
+    private fun getShapeViewRect(shape: Action.Shape): RectF {
+        val bmpRect = RectF(
+            min(shape.start.x, shape.end.x),
+            min(shape.start.y, shape.end.y),
+            max(shape.start.x, shape.end.x),
+            max(shape.start.y, shape.end.y)
+        )
+        val viewRect = RectF()
+        bmpToViewMatrix.mapRect(viewRect, bmpRect)
+        return viewRect
+    }
 
-        val d = 4.2f * density
-        val a = 2.6f * density
-        canvas.drawLine(cx - d, cy - d, cx + d, cy + d, textHandleIconPaint)
-        canvas.drawLine(cx + d, cy + d, cx + d - a, cy + d, textHandleIconPaint)
-        canvas.drawLine(cx + d, cy + d, cx + d, cy + d - a, textHandleIconPaint)
-        canvas.drawLine(cx - d, cy - d, cx - d + a, cy - d, textHandleIconPaint)
-        canvas.drawLine(cx - d, cy - d, cx - d, cy - d + a, textHandleIconPaint)
+    private fun getShapeCornerPoint(viewRect: RectF, corner: ShapeCorner): PointF = when (corner) {
+        ShapeCorner.TOP_LEFT -> PointF(viewRect.left, viewRect.top)
+        ShapeCorner.TOP_RIGHT -> PointF(viewRect.right, viewRect.top)
+        ShapeCorner.BOTTOM_LEFT -> PointF(viewRect.left, viewRect.bottom)
+        ShapeCorner.BOTTOM_RIGHT -> PointF(viewRect.right, viewRect.bottom)
+    }
+
+    private fun hitTestSelectedShapeCorner(vx: Float, vy: Float): Pair<Action.Shape, ShapeCorner>? {
+        val shape = selectedAction as? Action.Shape ?: return null
+        if (!actions.contains(shape)) return null
+        val viewRect = getShapeViewRect(shape)
+        val hitRadius = CONTROL_HANDLE_HIT_RADIUS_DP * density
+        var bestCorner: ShapeCorner? = null
+        var bestDist = hitRadius
+        for (corner in ShapeCorner.values()) {
+            val pt = getShapeCornerPoint(viewRect, corner)
+            val d = hypot((vx - pt.x).toDouble(), (vy - pt.y).toDouble()).toFloat()
+            if (d <= bestDist) {
+                bestDist = d
+                bestCorner = corner
+            }
+        }
+        return bestCorner?.let { shape to it }
+    }
+
+    private fun drawShapeSelectionOverlay(canvas: Canvas, action: Action.Shape) {
+        val viewRect = getShapeViewRect(action)
+        if (action.filled) {
+            val shapePath = Path().apply {
+                when (action.kind) {
+                    ShapeKind.RECT -> addRect(viewRect, Path.Direction.CW)
+                    ShapeKind.OVAL -> addOval(viewRect, Path.Direction.CW)
+                }
+            }
+            canvas.save()
+            canvas.clipOutPath(shapePath)
+            arrowSelectOuterPaint.strokeWidth = 5.4f * density
+            arrowSelectGapPaint.strokeWidth = 2.2f * density
+            canvas.drawPath(shapePath, arrowSelectOuterPaint)
+            canvas.drawPath(shapePath, arrowSelectGapPaint)
+            canvas.restore()
+            if (action.kind == ShapeKind.OVAL) {
+                canvas.drawRect(viewRect, shapeSelectGuideBoxPaint)
+            }
+        } else {
+            when (action.kind) {
+                ShapeKind.RECT -> {
+                    canvas.drawRect(viewRect, shapeSelectWhiteLinePaint)
+                    canvas.drawRect(viewRect, shapeSelectBlueLinePaint)
+                }
+                ShapeKind.OVAL -> {
+                    canvas.drawRect(viewRect, shapeSelectGuideBoxPaint)
+                    canvas.drawOval(viewRect, shapeSelectWhiteLinePaint)
+                    canvas.drawOval(viewRect, shapeSelectBlueLinePaint)
+                }
+            }
+        }
+
+        val isDraggingThis = mode == InteractionMode.EDIT_SHAPE_CORNER && editingShape === action
+        for (corner in ShapeCorner.values()) {
+            val pt = getShapeCornerPoint(viewRect, corner)
+            drawArrowEndpointHandle(
+                canvas,
+                pt.x,
+                pt.y,
+                active = isDraggingThis && editingShapeCorner == corner
+            )
+        }
+    }
+
+    private fun drawTextSelectionOverlay(canvas: Canvas, action: Action.TextLabel) {
+        val viewRect = getTextBoxViewRect(action)
+        canvas.drawRect(viewRect, textSelectBoxPaint)
+        val isDraggingThis = mode == InteractionMode.RESIZE_TEXT && resizingText === action
+        drawArrowEndpointHandle(
+            canvas,
+            viewRect.right,
+            viewRect.bottom,
+            active = isDraggingThis
+        )
     }
 
     private fun drawPolylinePath(points: List<PointF>): Path {
@@ -1357,20 +1813,31 @@ class AnnotationCanvasView @JvmOverloads constructor(
             }
 
             is Action.TextLabel -> {
+                val layout = layoutText(action.text, action.textSizeBmp, action.maxWidthRatio)
+                val firstBaseline = action.position.y - layout.firstLineAscent
+
+                if (action.hasWhiteStroke) {
+                    textOutlinePaint.textSize = action.textSizeBmp
+                    textOutlinePaint.strokeWidth = max(4f, action.textSizeBmp * 0.18f)
+                    textOutlinePaint.color = Color.WHITE
+                    layout.lines.forEachIndexed { idx, line ->
+                        if (line.isNotEmpty()) {
+                            canvas.drawText(line, action.position.x, firstBaseline + idx * layout.lineStep, textOutlinePaint)
+                        }
+                    }
+                }
+
                 drawPaint.reset()
                 drawPaint.isAntiAlias = true
                 drawPaint.color = action.color
                 drawPaint.textSize = action.textSizeBmp
                 drawPaint.typeface = Typeface.DEFAULT_BOLD
                 drawPaint.style = Paint.Style.FILL
-
-                if (action.hasWhiteStroke) {
-                    textOutlinePaint.textSize = action.textSizeBmp
-                    textOutlinePaint.strokeWidth = max(4f, action.textSizeBmp * 0.16f)
-                    textOutlinePaint.color = Color.WHITE
-                    canvas.drawText(action.text, action.position.x, action.position.y, textOutlinePaint)
+                layout.lines.forEachIndexed { idx, line ->
+                    if (line.isNotEmpty()) {
+                        canvas.drawText(line, action.position.x, firstBaseline + idx * layout.lineStep, drawPaint)
+                    }
                 }
-                canvas.drawText(action.text, action.position.x, action.position.y, drawPaint)
             }
 
             is Action.MosaicRect -> {
@@ -1425,6 +1892,153 @@ class AnnotationCanvasView @JvmOverloads constructor(
         return luminance > 0.72
     }
 
+    private fun getArrowHandleViewCenters(arrow: Action.Arrow): Pair<PointF, PointF> {
+        val pts = floatArrayOf(arrow.start.x, arrow.start.y, arrow.end.x, arrow.end.y)
+        bmpToViewMatrix.mapPoints(pts)
+        val sx = pts[0]
+        val sy = pts[1]
+        val ex = pts[2]
+        val ey = pts[3]
+        val dx = ex - sx
+        val dy = ey - sy
+        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        val offset = ARROW_HANDLE_OFFSET_DP * density
+        return if (len > 0.5f) {
+            val ux = dx / len
+            val uy = dy / len
+            PointF(sx - ux * offset, sy - uy * offset) to PointF(ex + ux * offset, ey + uy * offset)
+        } else {
+            PointF(sx - offset, sy) to PointF(ex + offset, ey)
+        }
+    }
+
+    private fun hitTestSelectedArrowHandle(vx: Float, vy: Float): Pair<Action.Arrow, ArrowHandle>? {
+        val arrow = selectedAction as? Action.Arrow ?: return null
+        if (!actions.contains(arrow)) return null
+        val (startHandle, endHandle) = getArrowHandleViewCenters(arrow)
+        val hitRadius = ARROW_HANDLE_HIT_RADIUS_DP * density
+        val distStart = hypot((vx - startHandle.x).toDouble(), (vy - startHandle.y).toDouble()).toFloat()
+        val distEnd = hypot((vx - endHandle.x).toDouble(), (vy - endHandle.y).toDouble()).toFloat()
+        if (distStart <= hitRadius || distEnd <= hitRadius) {
+            return arrow to if (distStart <= distEnd) ArrowHandle.START else ArrowHandle.END
+        }
+        return null
+    }
+
+    private fun drawArrowSelectionOverlay(canvas: Canvas, action: Action.Arrow) {
+        val geom = buildArrowGeometry(action.start, action.end, action.strokeWidthBmp)
+        if (geom != null) {
+            val viewPath = Path()
+            geom.path.transform(bmpToViewMatrix, viewPath)
+            val totalScale = (baseScale * userZoom).coerceAtLeast(0.01f)
+
+            if (action.style == ArrowStyle.SOLID) {
+                canvas.save()
+                canvas.clipOutPath(viewPath)
+                arrowSelectOuterPaint.strokeWidth = 5.4f * density
+                arrowSelectGapPaint.strokeWidth = 2.2f * density
+                canvas.drawPath(viewPath, arrowSelectOuterPaint)
+                canvas.drawPath(viewPath, arrowSelectGapPaint)
+                canvas.restore()
+            } else {
+                val hollowViewW = hollowStrokeWidthBmp(action.strokeWidthBmp, geom.sizeRatio) * totalScale
+                arrowHollowMeasurePaint.strokeWidth = hollowViewW
+                val hollowFillPath = Path()
+                val hasFill = arrowHollowMeasurePaint.getFillPath(viewPath, hollowFillPath)
+                canvas.save()
+                if (hasFill) {
+                    canvas.clipOutPath(hollowFillPath)
+                }
+                arrowSelectOuterPaint.strokeWidth = hollowViewW + 5.4f * density
+                arrowSelectGapPaint.strokeWidth = hollowViewW + 2.2f * density
+                canvas.drawPath(viewPath, arrowSelectOuterPaint)
+                canvas.drawPath(viewPath, arrowSelectGapPaint)
+                canvas.restore()
+            }
+        }
+
+        val (startHandle, endHandle) = getArrowHandleViewCenters(action)
+        val isDraggingThis = mode == InteractionMode.EDIT_ARROW_ENDPOINT && editingArrow === action
+        drawArrowEndpointHandle(
+            canvas,
+            startHandle.x,
+            startHandle.y,
+            active = isDraggingThis && editingArrowHandle == ArrowHandle.START
+        )
+        drawArrowEndpointHandle(
+            canvas,
+            endHandle.x,
+            endHandle.y,
+            active = isDraggingThis && editingArrowHandle == ArrowHandle.END
+        )
+    }
+
+    private fun drawArrowEndpointHandle(canvas: Canvas, cx: Float, cy: Float, active: Boolean) {
+        val r = (if (active) 7.6f else 6.5f) * density
+        val borderHalf = arrowHandleBorderPaint.strokeWidth * 0.5f
+        canvas.drawCircle(cx, cy + 0.8f * density, r + borderHalf + 0.9f * density, arrowHandleShadowPaint)
+        canvas.drawCircle(cx, cy, r, arrowHandleFillPaint)
+        canvas.drawCircle(cx, cy, r, arrowHandleBorderPaint)
+    }
+
+    private fun hollowStrokeWidthBmp(strokeWidth: Float, sizeRatio: Float): Float =
+        max(2.2f, strokeWidth * 0.46f * sizeRatio)
+
+    private fun buildArrowGeometry(start: PointF, end: PointF, strokeWidth: Float): ArrowGeometry? {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (len < 4f) return null
+
+        val ux = dx / len
+        val uy = dy / len
+        val px = -uy
+        val py = ux
+
+        val desiredHeadLen = max(strokeWidth * 5.2f, 28f)
+        val headLen = min(len * 0.48f, desiredHeadLen)
+        val sizeRatio = (headLen / desiredHeadLen).coerceIn(0.15f, 1f)
+        val headHalfW = headLen * 0.54f
+        val neckHalfW = headHalfW * 0.40f
+        val tailHalfW = (neckHalfW * 0.34f)
+            .coerceAtLeast(1.5f * sizeRatio)
+            .coerceAtMost(len * 0.10f)
+
+        val tailBaseX = start.x + ux * tailHalfW
+        val tailBaseY = start.y + uy * tailHalfW
+        val tailOval = RectF(
+            tailBaseX - tailHalfW,
+            tailBaseY - tailHalfW,
+            tailBaseX + tailHalfW,
+            tailBaseY + tailHalfW
+        )
+        val tailStartAngle = Math.toDegrees(atan2(-py.toDouble(), -px.toDouble())).toFloat()
+
+        val neckX = end.x - ux * (headLen * 0.88f)
+        val neckY = end.y - uy * (headLen * 0.88f)
+        val barbBaseX = end.x - ux * headLen
+        val barbBaseY = end.y - uy * headLen
+
+        val arrowPath = Path().apply {
+            moveTo(tailBaseX + px * tailHalfW, tailBaseY + py * tailHalfW)
+            lineTo(neckX + px * neckHalfW, neckY + py * neckHalfW)
+            lineTo(barbBaseX + px * headHalfW, barbBaseY + py * headHalfW)
+            lineTo(end.x, end.y)
+            lineTo(barbBaseX - px * headHalfW, barbBaseY - py * headHalfW)
+            lineTo(neckX - px * neckHalfW, neckY - py * neckHalfW)
+            lineTo(tailBaseX - px * tailHalfW, tailBaseY - py * tailHalfW)
+            arcTo(tailOval, tailStartAngle, -180f, false)
+            close()
+        }
+
+        return ArrowGeometry(
+            path = arrowPath,
+            headLen = headLen,
+            headHalfW = headHalfW,
+            sizeRatio = sizeRatio
+        )
+    }
+
     private fun drawArrow(
         canvas: Canvas,
         style: ArrowStyle,
@@ -1433,36 +2047,7 @@ class AnnotationCanvasView @JvmOverloads constructor(
         strokeWidth: Float,
         color: Int
     ) {
-        val dx = end.x - start.x
-        val dy = end.y - start.y
-        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        if (len < 4f) return
-
-        val ux = dx / len
-        val uy = dy / len
-        val px = -uy
-        val py = ux
-
-        val headLen = min(len * 0.58f, max(strokeWidth * 4.2f, 28f))
-        val headHalfW = headLen * 0.52f
-        val neckHalfW = max(strokeWidth * 0.62f, headHalfW * 0.34f)
-        val tailHalfW = max(strokeWidth * 0.22f, 1.5f)
-
-        val neckX = end.x - ux * (headLen * 0.78f)
-        val neckY = end.y - uy * (headLen * 0.78f)
-        val barbBaseX = end.x - ux * headLen
-        val barbBaseY = end.y - uy * headLen
-
-        val arrowPath = Path().apply {
-            moveTo(start.x + px * tailHalfW, start.y + py * tailHalfW)
-            lineTo(neckX + px * neckHalfW, neckY + py * neckHalfW)
-            lineTo(barbBaseX + px * headHalfW, barbBaseY + py * headHalfW)
-            lineTo(end.x, end.y)
-            lineTo(barbBaseX - px * headHalfW, barbBaseY - py * headHalfW)
-            lineTo(neckX - px * neckHalfW, neckY - py * neckHalfW)
-            lineTo(start.x - px * tailHalfW, start.y - py * tailHalfW)
-            close()
-        }
+        val geom = buildArrowGeometry(start, end, strokeWidth) ?: return
 
         drawPaint.reset()
         drawPaint.isAntiAlias = true
@@ -1472,11 +2057,18 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
         if (style == ArrowStyle.SOLID) {
             drawPaint.style = Paint.Style.FILL
-            canvas.drawPath(arrowPath, drawPaint)
+            drawPaint.setShadowLayer(
+                max(2f, strokeWidth * 0.45f),
+                0f,
+                max(1.5f, strokeWidth * 0.25f),
+                Color.argb(56, 0, 0, 0)
+            )
+            canvas.drawPath(geom.path, drawPaint)
+            drawPaint.clearShadowLayer()
         } else {
             drawPaint.style = Paint.Style.STROKE
-            drawPaint.strokeWidth = max(2.5f, strokeWidth * 0.42f)
-            canvas.drawPath(arrowPath, drawPaint)
+            drawPaint.strokeWidth = hollowStrokeWidthBmp(strokeWidth, geom.sizeRatio)
+            canvas.drawPath(geom.path, drawPaint)
         }
     }
 
@@ -1492,10 +2084,32 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 moveAccumDx = 0f
                 moveAccumDy = 0f
             }
+            InteractionMode.EDIT_ARROW_ENDPOINT -> {
+                editingArrow?.let {
+                    it.start.set(arrowEditStartBefore)
+                    it.end.set(arrowEditEndBefore)
+                }
+                editingArrow = null
+                editingArrowHandle = null
+            }
+            InteractionMode.EDIT_SHAPE_CORNER -> {
+                editingShape?.let {
+                    it.start.set(shapeEditStartBefore)
+                    it.end.set(shapeEditEndBefore)
+                }
+                editingShape = null
+                editingShapeCorner = null
+            }
             InteractionMode.RESIZE_TEXT -> {
                 resizingText?.let {
+                    it.position.set(resizeStartPos)
                     it.textSizeBmp = resizeStartSize
-                    it.position.y = resizeStartPosY
+                    it.maxWidthRatio = resizeStartMaxWidthRatio
+                    if (it.strokeLevel != resizeStartStrokeLevel || strokeLevel != resizeStartStrokeLevel) {
+                        it.strokeLevel = resizeStartStrokeLevel
+                        strokeLevel = resizeStartStrokeLevel
+                        onToolStateChanged?.invoke()
+                    }
                 }
                 resizingText = null
             }
@@ -1544,35 +2158,79 @@ class AnnotationCanvasView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_DOWN -> {
+                if (isInlineTextEditing) {
+                    onCanvasTouchStart?.invoke()
+                    mode = InteractionMode.NONE
+                    return true
+                }
                 onCanvasTouchStart?.invoke()
                 isPanFocusValid = false
                 val vx = event.x
                 val vy = event.y
 
-                // 1. Text bottom-right resize handle
-                if (isCurrentToolMovable() || selectedAction is Action.TextLabel) {
-                    val resizeTarget = hitTestTextResizeHandle(vx, vy)
-                    if (resizeTarget != null) {
-                        val changed = selectedAction !== resizeTarget
-                        selectedAction = resizeTarget
-                        syncToolStateFromSelected(resizeTarget)
-                        resizingText = resizeTarget
-                        val bounds = getTextBoundsBmp(resizeTarget)
-                        resizeAnchorX = bounds.left
-                        resizeAnchorY = bounds.top
-                        resizeStartSize = resizeTarget.textSizeBmp
-                        resizeStartPosY = resizeTarget.position.y
-                        resizeStartTopOffsetRatio = (resizeTarget.position.y - bounds.top) / resizeStartSize.coerceAtLeast(1f)
-                        val pt = viewToBitmapPoint(vx, vy, clampToBitmap = false)
-                        resizeStartDist = hypot(
-                            (pt.x - resizeAnchorX).toDouble(),
-                            (pt.y - resizeAnchorY).toDouble()
-                        ).toFloat().coerceAtLeast(12f)
-                        mode = InteractionMode.RESIZE_TEXT
-                        invalidate()
-                        if (changed) onSelectionChanged?.invoke(resizeTarget)
-                        return true
+                // 0a. Selected arrow endpoint handles (tail / head drag to resize & rotate 360°)
+                val arrowHandleHit = hitTestSelectedArrowHandle(vx, vy)
+                if (arrowHandleHit != null) {
+                    val (arrow, handle) = arrowHandleHit
+                    val (startHandle, endHandle) = getArrowHandleViewCenters(arrow)
+                    val handleCenter = if (handle == ArrowHandle.START) startHandle else endHandle
+                    editingArrow = arrow
+                    editingArrowHandle = handle
+                    arrowEditStartBefore.set(arrow.start)
+                    arrowEditEndBefore.set(arrow.end)
+                    arrowHandleGrabOffsetX = handleCenter.x - vx
+                    arrowHandleGrabOffsetY = handleCenter.y - vy
+                    mode = InteractionMode.EDIT_ARROW_ENDPOINT
+                    invalidate()
+                    return true
+                }
+
+                // 0b. Selected shape 4-corner handles (drag any corner to freely resize width & height)
+                val shapeCornerHit = hitTestSelectedShapeCorner(vx, vy)
+                if (shapeCornerHit != null) {
+                    val (shape, corner) = shapeCornerHit
+                    val viewRect = getShapeViewRect(shape)
+                    val handleCenter = getShapeCornerPoint(viewRect, corner)
+                    val minX = min(shape.start.x, shape.end.x)
+                    val minY = min(shape.start.y, shape.end.y)
+                    val maxX = max(shape.start.x, shape.end.x)
+                    val maxY = max(shape.start.y, shape.end.y)
+                    shapeFixedAnchorX = when (corner) {
+                        ShapeCorner.TOP_LEFT, ShapeCorner.BOTTOM_LEFT -> maxX
+                        ShapeCorner.TOP_RIGHT, ShapeCorner.BOTTOM_RIGHT -> minX
                     }
+                    shapeFixedAnchorY = when (corner) {
+                        ShapeCorner.TOP_LEFT, ShapeCorner.TOP_RIGHT -> maxY
+                        ShapeCorner.BOTTOM_LEFT, ShapeCorner.BOTTOM_RIGHT -> minY
+                    }
+                    editingShape = shape
+                    editingShapeCorner = corner
+                    shapeEditStartBefore.set(shape.start)
+                    shapeEditEndBefore.set(shape.end)
+                    shapeHandleGrabOffsetX = handleCenter.x - vx
+                    shapeHandleGrabOffsetY = handleCenter.y - vy
+                    mode = InteractionMode.EDIT_SHAPE_CORNER
+                    invalidate()
+                    return true
+                }
+
+                // 1. Selected text bottom-right handle (dual scale + auto-wrap reflow)
+                val resizeTarget = hitTestSelectedTextResizeHandle(vx, vy)
+                if (resizeTarget != null) {
+                    val viewRect = getTextBoxViewRect(resizeTarget)
+                    val bounds = getTextBoundsBmp(resizeTarget)
+                    resizingText = resizeTarget
+                    resizeAnchorX = bounds.left
+                    resizeAnchorY = bounds.top
+                    resizeStartPos.set(resizeTarget.position)
+                    resizeStartSize = resizeTarget.textSizeBmp
+                    resizeStartMaxWidthRatio = resizeTarget.maxWidthRatio
+                    resizeStartStrokeLevel = resizeTarget.strokeLevel
+                    textHandleGrabOffsetX = viewRect.right - vx
+                    textHandleGrabOffsetY = viewRect.bottom - vy
+                    mode = InteractionMode.RESIZE_TEXT
+                    invalidate()
+                    return true
                 }
 
                 // 2. Outside editable image area -> exits 2nd Edit State cleanly; double-tap triggers undo
@@ -1589,6 +2247,10 @@ class AnnotationCanvasView @JvmOverloads constructor(
                     val hit = hitTestMovableAction(pt)
                     if (hit != null) {
                         val changed = selectedAction !== hit
+                        moveTargetWasAlreadySelected = !changed
+                        downViewX = vx
+                        downViewY = vy
+                        maxDragViewDist = 0f
                         selectedAction = hit
                         syncToolStateFromSelected(hit)
                         lastMoveBmp.set(pt.x, pt.y)
@@ -1658,24 +2320,70 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
 
                 when (mode) {
+                    InteractionMode.EDIT_ARROW_ENDPOINT -> {
+                        val arrow = editingArrow ?: return true
+                        val handle = editingArrowHandle ?: return true
+                        val desiredHandleViewX = event.x + arrowHandleGrabOffsetX
+                        val desiredHandleViewY = event.y + arrowHandleGrabOffsetY
+                        val handleBmp = viewToBitmapPoint(desiredHandleViewX, desiredHandleViewY, clampToBitmap = false)
+                        val fixed = if (handle == ArrowHandle.START) arrow.end else arrow.start
+                        val vxBmp = handleBmp.x - fixed.x
+                        val vyBmp = handleBmp.y - fixed.y
+                        val dist = hypot(vxBmp.toDouble(), vyBmp.toDouble()).toFloat()
+                        val totalScale = (baseScale * userZoom).coerceAtLeast(0.01f)
+                        val offsetBmp = (ARROW_HANDLE_OFFSET_DP * density) / totalScale
+                        val minDragLenBmp = (4f * density) / totalScale
+                        val newLen = (dist - offsetBmp).coerceAtLeast(minDragLenBmp)
+                        val nx: Float
+                        val ny: Float
+                        if (dist > 0.001f) {
+                            nx = (fixed.x + (vxBmp / dist) * newLen).coerceIn(0f, bmp.width.toFloat())
+                            ny = (fixed.y + (vyBmp / dist) * newLen).coerceIn(0f, bmp.height.toFloat())
+                        } else {
+                            nx = fixed.x.coerceIn(0f, bmp.width.toFloat())
+                            ny = fixed.y.coerceIn(0f, bmp.height.toFloat())
+                        }
+                        if (handle == ArrowHandle.START) {
+                            arrow.start.set(nx, ny)
+                        } else {
+                            arrow.end.set(nx, ny)
+                        }
+                        invalidate()
+                        return true
+                    }
+
+                    InteractionMode.EDIT_SHAPE_CORNER -> {
+                        val shape = editingShape ?: return true
+                        val desiredViewX = event.x + shapeHandleGrabOffsetX
+                        val desiredViewY = event.y + shapeHandleGrabOffsetY
+                        val cornerBmp = viewToBitmapPoint(desiredViewX, desiredViewY, clampToBitmap = true)
+                        shape.start.set(shapeFixedAnchorX, shapeFixedAnchorY)
+                        shape.end.set(cornerBmp.x, cornerBmp.y)
+                        invalidate()
+                        return true
+                    }
+
                     InteractionMode.RESIZE_TEXT -> {
                         val target = resizingText ?: return true
-                        val pt = viewToBitmapPoint(event.x, event.y, clampToBitmap = false)
-                        val curDist = hypot(
-                            (pt.x - resizeAnchorX).toDouble(),
-                            (pt.y - resizeAnchorY).toDouble()
-                        ).toFloat().coerceAtLeast(10f)
-                        val minSize = max(18f, min(bmp.width, bmp.height) * 0.022f)
-                        val maxSize = max(120f, min(bmp.width, bmp.height) * 0.36f)
-                        val newSize = (resizeStartSize * (curDist / resizeStartDist)).coerceIn(minSize, maxSize)
-                        target.textSizeBmp = newSize
-                        target.position.y = resizeAnchorY + newSize * resizeStartTopOffsetRatio
+                        val desiredViewX = event.x + textHandleGrabOffsetX
+                        val desiredViewY = event.y + textHandleGrabOffsetY
+                        val cornerBmp = viewToBitmapPoint(desiredViewX, desiredViewY, clampToBitmap = false)
+                        val minBoxDim = max(24f, min(bmp.width, bmp.height) * 0.03f)
+                        val targetW = (cornerBmp.x - resizeAnchorX).coerceAtLeast(minBoxDim)
+                        val targetH = (cornerBmp.y - resizeAnchorY).coerceAtLeast(minBoxDim)
+                        solveTextResizeAndWrap(target, targetW, targetH, bmp)
+                        target.position.set(
+                            resizeAnchorX + target.textSizeBmp * TEXT_PAD_X_RATIO,
+                            resizeAnchorY + target.textSizeBmp * TEXT_PAD_Y_RATIO
+                        )
                         invalidate()
                         return true
                     }
 
                     InteractionMode.MOVE_ACTION -> {
                         val target = selectedAction ?: return true
+                        val dragDist = hypot((event.x - downViewX).toDouble(), (event.y - downViewY).toDouble()).toFloat()
+                        if (dragDist > maxDragViewDist) maxDragViewDist = dragDist
                         val pt = viewToBitmapPoint(event.x, event.y, clampToBitmap = false)
                         val dx = pt.x - lastMoveBmp.x
                         val dy = pt.y - lastMoveBmp.y
@@ -1740,30 +2448,130 @@ class AnnotationCanvasView @JvmOverloads constructor(
                     }
                     InteractionMode.MOVE_ACTION -> {
                         val target = selectedAction
-                        if (target != null && hypot(moveAccumDx.toDouble(), moveAccumDy.toDouble()) > 1.0) {
-                            undoStack.add(HistoryOp.Move(target, moveAccumDx, moveAccumDy))
-                            redoStack.clear()
-                            onHistoryChanged?.invoke()
+                        val isCleanTapOnSelectedText = target is Action.TextLabel &&
+                            moveTargetWasAlreadySelected &&
+                            maxDragViewDist < 8f * density &&
+                            event.actionMasked == MotionEvent.ACTION_UP
+                        if (isCleanTapOnSelectedText) {
+                            if (moveAccumDx != 0f || moveAccumDy != 0f) {
+                                translateAction(target, -moveAccumDx, -moveAccumDy)
+                                invalidate()
+                            }
+                            moveAccumDx = 0f
+                            moveAccumDy = 0f
+                            onRequestEditText?.invoke(target as Action.TextLabel)
+                        } else {
+                            if (target != null && hypot(moveAccumDx.toDouble(), moveAccumDy.toDouble()) > 1.0) {
+                                undoStack.add(HistoryOp.Move(target, moveAccumDx, moveAccumDy))
+                                redoStack.clear()
+                                onHistoryChanged?.invoke()
+                            }
+                            moveAccumDx = 0f
+                            moveAccumDy = 0f
                         }
-                        moveAccumDx = 0f
-                        moveAccumDy = 0f
+                    }
+                    InteractionMode.EDIT_SHAPE_CORNER -> {
+                        val shape = editingShape
+                        if (shape != null) {
+                            val minX = min(shape.start.x, shape.end.x)
+                            val minY = min(shape.start.y, shape.end.y)
+                            val maxX = max(shape.start.x, shape.end.x)
+                            val maxY = max(shape.start.y, shape.end.y)
+                            if ((maxX - minX) < 6f && (maxY - minY) < 6f) {
+                                shape.start.set(shapeEditStartBefore)
+                                shape.end.set(shapeEditEndBefore)
+                            } else {
+                                shape.start.set(minX, minY)
+                                shape.end.set(maxX, maxY)
+                                val prevMinX = min(shapeEditStartBefore.x, shapeEditEndBefore.x)
+                                val prevMinY = min(shapeEditStartBefore.y, shapeEditEndBefore.y)
+                                val prevMaxX = max(shapeEditStartBefore.x, shapeEditEndBefore.x)
+                                val prevMaxY = max(shapeEditStartBefore.y, shapeEditEndBefore.y)
+                                if (abs(minX - prevMinX) > 1f ||
+                                    abs(minY - prevMinY) > 1f ||
+                                    abs(maxX - prevMaxX) > 1f ||
+                                    abs(maxY - prevMaxY) > 1f
+                                ) {
+                                    undoStack.add(
+                                        HistoryOp.EditShapeBounds(
+                                            shape = shape,
+                                            oldStart = PointF(shapeEditStartBefore.x, shapeEditStartBefore.y),
+                                            oldEnd = PointF(shapeEditEndBefore.x, shapeEditEndBefore.y),
+                                            newStart = PointF(shape.start.x, shape.start.y),
+                                            newEnd = PointF(shape.end.x, shape.end.y)
+                                        )
+                                    )
+                                    redoStack.clear()
+                                    onHistoryChanged?.invoke()
+                                }
+                            }
+                        }
+                        editingShape = null
+                        editingShapeCorner = null
+                        invalidate()
+                    }
+                    InteractionMode.EDIT_ARROW_ENDPOINT -> {
+                        val arrow = editingArrow
+                        if (arrow != null) {
+                            val finalLen = hypot(
+                                (arrow.end.x - arrow.start.x).toDouble(),
+                                (arrow.end.y - arrow.start.y).toDouble()
+                            )
+                            if (finalLen < 6.0) {
+                                arrow.start.set(arrowEditStartBefore)
+                                arrow.end.set(arrowEditEndBefore)
+                            } else {
+                                val startDelta = hypot(
+                                    (arrow.start.x - arrowEditStartBefore.x).toDouble(),
+                                    (arrow.start.y - arrowEditStartBefore.y).toDouble()
+                                )
+                                val endDelta = hypot(
+                                    (arrow.end.x - arrowEditEndBefore.x).toDouble(),
+                                    (arrow.end.y - arrowEditEndBefore.y).toDouble()
+                                )
+                                if (startDelta > 1.0 || endDelta > 1.0) {
+                                    undoStack.add(
+                                        HistoryOp.EditArrowEndpoints(
+                                            arrow = arrow,
+                                            oldStart = PointF(arrowEditStartBefore.x, arrowEditStartBefore.y),
+                                            oldEnd = PointF(arrowEditEndBefore.x, arrowEditEndBefore.y),
+                                            newStart = PointF(arrow.start.x, arrow.start.y),
+                                            newEnd = PointF(arrow.end.x, arrow.end.y)
+                                        )
+                                    )
+                                    redoStack.clear()
+                                    onHistoryChanged?.invoke()
+                                }
+                            }
+                        }
+                        editingArrow = null
+                        editingArrowHandle = null
+                        invalidate()
                     }
                     InteractionMode.RESIZE_TEXT -> {
                         val target = resizingText
-                        if (target != null && abs(target.textSizeBmp - resizeStartSize) > 0.5f) {
+                        if (target != null &&
+                            (abs(target.textSizeBmp - resizeStartSize) > 0.5f ||
+                                abs(target.maxWidthRatio - resizeStartMaxWidthRatio) > 0.01f)
+                        ) {
                             undoStack.add(
                                 HistoryOp.ResizeText(
                                     label = target,
+                                    oldPos = PointF(resizeStartPos.x, resizeStartPos.y),
                                     oldSize = resizeStartSize,
-                                    oldPosY = resizeStartPosY,
+                                    oldMaxWidthRatio = resizeStartMaxWidthRatio,
+                                    oldStrokeLevel = resizeStartStrokeLevel,
+                                    newPos = PointF(target.position.x, target.position.y),
                                     newSize = target.textSizeBmp,
-                                    newPosY = target.position.y
+                                    newMaxWidthRatio = target.maxWidthRatio,
+                                    newStrokeLevel = target.strokeLevel
                                 )
                             )
                             redoStack.clear()
                             onHistoryChanged?.invoke()
                         }
                         resizingText = null
+                        invalidate()
                     }
                     else -> Unit
                 }
@@ -1787,5 +2595,10 @@ class AnnotationCanvasView @JvmOverloads constructor(
         const val DEFAULT_MOSAIC_LEVEL = 3
         private const val MIN_ZOOM = 1.0f
         private const val MAX_ZOOM = 5.0f
+        private const val ARROW_HANDLE_OFFSET_DP = 7.8f
+        private const val ARROW_HANDLE_HIT_RADIUS_DP = 24f
+        private const val CONTROL_HANDLE_HIT_RADIUS_DP = 24f
+        private const val TEXT_PAD_X_RATIO = 0.24f
+        private const val TEXT_PAD_Y_RATIO = 0.18f
     }
 }
