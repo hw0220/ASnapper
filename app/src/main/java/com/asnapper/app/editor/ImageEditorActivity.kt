@@ -1,5 +1,8 @@
 package com.asnapper.app.editor
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -10,7 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -24,6 +28,7 @@ import com.asnapper.app.ASnapperApp
 import com.asnapper.app.R
 import com.asnapper.app.databinding.ActivityImageEditorBinding
 import com.asnapper.app.ocr.OcrResultActivity
+import kotlin.math.abs
 
 class ImageEditorActivity : AppCompatActivity() {
 
@@ -31,11 +36,27 @@ class ImageEditorActivity : AppCompatActivity() {
         COLLAPSED, COLOR_EXPANDED, STROKE_EXPANDED
     }
 
+    private enum class UpperAnimRole {
+        GLIDE, EMERGE, CONVERGE, HIDDEN_FOLLOW, TRASH_IN, TRASH_OUT
+    }
+
+    private data class ViewAnimSpec(
+        val view: View,
+        val startTx: Float,
+        val targetTx: Float,
+        val startAlpha: Float,
+        val targetAlpha: Float,
+        val startScale: Float,
+        val targetScale: Float,
+        val role: UpperAnimRole,
+        val delayFraction: Float = 0f
+    )
+
     private lateinit var binding: ActivityImageEditorBinding
     private var filePath: String = ""
     private var pinId: String? = null
 
-    // 5 colors matching reference image 2: Red, Yellow, Sky Blue, White, Black
+    // 5 colors: Red, Yellow, Sky Blue, White, Black
     private val palette = listOf(
         Color.parseColor("#F43F3E"),
         Color.parseColor("#FACC15"),
@@ -44,11 +65,44 @@ class ImageEditorActivity : AppCompatActivity() {
         Color.parseColor("#111111")
     )
 
+    private val mainToolOrder = listOf(
+        AnnotationCanvasView.Tool.ARROW,
+        AnnotationCanvasView.Tool.SHAPE,
+        AnnotationCanvasView.Tool.PEN,
+        AnnotationCanvasView.Tool.TEXT,
+        AnnotationCanvasView.Tool.MOSAIC,
+        AnnotationCanvasView.Tool.NUMBER
+    )
+
     private var upperState: UpperBarState = UpperBarState.COLLAPSED
+    private var lastUpperState: UpperBarState = UpperBarState.COLLAPSED
     private var expandedBottomTool: AnnotationCanvasView.Tool? = null
+    private var lastExpandedBottomTool: AnnotationCanvasView.Tool? = null
 
     private val density by lazy { resources.displayMetrics.density }
-    private val stretchInterpolator = DecelerateInterpolator(1.8f)
+    private val circlePx by lazy { (36 * density).toInt() }
+    private val trashPx by lazy { (40 * density).toInt() }
+    private val mainToolPx by lazy { (44 * density).toInt() }
+
+    // Silky ease-out matching the reference video's magnetic glide & fan-out motion
+    private val fluidInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+    private val popInterpolator = OvershootInterpolator(1.35f)
+
+    // Persistent Row 1 views (zero distortion, continuous coordinate interpolation)
+    private val colorDotViews = mutableListOf<View>()
+    private val strokeDotViews = mutableListOf<FrameLayout>()
+    private lateinit var trashButtonView: FrameLayout
+    private var upperAnimator: ValueAnimator? = null
+    private var lastUpperWidth: Int = -1
+    private var upperVisible: Boolean = true
+
+    // Persistent Row 2 views + transient expansion option views
+    private val mainToolViews = mutableListOf<FrameLayout>()
+    private lateinit var bottomDividerView: View
+    private val activeExpandViews = mutableListOf<View>()
+    private val exitingExpandViews = mutableListOf<View>()
+    private var bottomAnimator: ValueAnimator? = null
+    private var lastBottomWidth: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,7 +132,7 @@ class ImageEditorActivity : AppCompatActivity() {
         binding.canvasView.currentTool = AnnotationCanvasView.Tool.ARROW
         binding.canvasView.currentColor = palette[0]
         binding.canvasView.strokeLevel = AnnotationCanvasView.DEFAULT_STROKE_LEVEL
-        binding.canvasView.onHistoryChanged = { updateUndoRedoButtons() }
+        binding.canvasView.onHistoryChanged = { updateUndoRedoButtons(animate = true) }
         binding.canvasView.onRequestTextInput = { bmpPoint -> showTextInputDialog(bmpPoint) }
         binding.canvasView.onOutsideDoubleTapUndo = { didUndo ->
             if (didUndo) {
@@ -86,22 +140,20 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         binding.canvasView.onSelectionChanged = { selected ->
-            if (selected != null) {
-                // Entering/switching 2nd Edit State: collapse open menus and show center trash icon
-                upperState = UpperBarState.COLLAPSED
-                expandedBottomTool = null
-                renderUpperAttrRow(animate = true, animateTrash = true)
-                renderBottomToolRow(animate = false)
+            val hadBottomExpanded = expandedBottomTool != null
+            upperState = UpperBarState.COLLAPSED
+            expandedBottomTool = null
+            syncUpperVisibility(animate = true)
+            renderUpperAttrRow(animate = true)
+            if (hadBottomExpanded) {
+                renderBottomToolRow(animate = true)
             } else {
-                // Exited 2nd Edit State: return to clean collapsed color/stroke bar
-                upperState = UpperBarState.COLLAPSED
-                renderUpperAttrRow(animate = true)
-                renderBottomToolRow(animate = false)
+                refreshMainToolButtons(pulseSelected = selected != null)
             }
         }
         binding.canvasView.onNumberStateChanged = {
             if (expandedBottomTool == AnnotationCanvasView.Tool.NUMBER) {
-                renderBottomToolRow(animate = false)
+                refreshActiveExpandOptions()
             }
         }
         binding.canvasView.onCanvasTouchStart = {
@@ -116,9 +168,9 @@ class ImageEditorActivity : AppCompatActivity() {
         }
 
         setupTopActions()
-        renderUpperAttrRow(animate = false)
-        renderBottomToolRow(animate = false)
-        updateUndoRedoButtons()
+        initUpperAttrRow()
+        initBottomToolRow()
+        updateUndoRedoButtons(animate = false)
     }
 
     private fun setupTopActions() {
@@ -165,169 +217,504 @@ class ImageEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun animateHorizontalStretch(
-        target: View,
-        pivotFraction: Float,
-        startScaleX: Float = 0.22f,
-        durationMs: Long = 220L
-    ) {
-        target.animate().cancel()
-        target.alpha = 0f
-        target.post {
-            target.pivotX = target.width * pivotFraction
-            target.pivotY = target.height * 0.5f
-            target.scaleX = startScaleX
-            target.animate()
-                .scaleX(1f)
+    // ==================== Row 1: Persistent Magnetic Color / Trash / Stroke Bar ====================
+
+    private fun initUpperAttrRow() {
+        val row = binding.upperAttrRow
+        row.removeAllViews()
+        colorDotViews.clear()
+        strokeDotViews.clear()
+
+        palette.forEachIndexed { idx, colorInt ->
+            val dot = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    circlePx,
+                    circlePx,
+                    Gravity.START or Gravity.CENTER_VERTICAL
+                )
+                contentDescription = "颜色${idx + 1}"
+                setOnClickListener { onColorDotClicked(colorInt) }
+            }
+            colorDotViews.add(dot)
+            row.addView(dot)
+        }
+
+        for (lvl in AnnotationCanvasView.MIN_LEVEL..AnnotationCanvasView.MAX_LEVEL) {
+            val dot = createStrokeDotContainer(lvl) {
+                onStrokeDotClicked(lvl)
+            }
+            strokeDotViews.add(dot)
+            row.addView(dot)
+        }
+
+        trashButtonView = createTrashDeleteButton()
+        row.addView(trashButtonView)
+
+        row.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && v.width != lastUpperWidth) {
+                lastUpperWidth = v.width
+                renderUpperAttrRow(animate = false)
+            }
+        }
+
+        updateUpperDotStyles()
+        syncUpperVisibility(animate = false)
+    }
+
+    private fun onColorDotClicked(colorInt: Int) {
+        if (!upperVisible) return
+        when (upperState) {
+            UpperBarState.COLLAPSED -> {
+                val hadBottom = expandedBottomTool != null
+                upperState = UpperBarState.COLOR_EXPANDED
+                expandedBottomTool = null
+                renderUpperAttrRow(animate = true)
+                if (hadBottom) renderBottomToolRow(animate = true)
+            }
+            UpperBarState.STROKE_EXPANDED -> {
+                upperState = UpperBarState.COLOR_EXPANDED
+                renderUpperAttrRow(animate = true)
+            }
+            UpperBarState.COLOR_EXPANDED -> {
+                binding.canvasView.applyColor(colorInt)
+                upperState = UpperBarState.COLLAPSED
+                renderUpperAttrRow(animate = true)
+            }
+        }
+    }
+
+    private fun onStrokeDotClicked(level: Int) {
+        if (!upperVisible) return
+        when (upperState) {
+            UpperBarState.COLLAPSED -> {
+                val hadBottom = expandedBottomTool != null
+                upperState = UpperBarState.STROKE_EXPANDED
+                expandedBottomTool = null
+                renderUpperAttrRow(animate = true)
+                if (hadBottom) renderBottomToolRow(animate = true)
+            }
+            UpperBarState.COLOR_EXPANDED -> {
+                upperState = UpperBarState.STROKE_EXPANDED
+                renderUpperAttrRow(animate = true)
+            }
+            UpperBarState.STROKE_EXPANDED -> {
+                binding.canvasView.applyStrokeLevel(level)
+                upperState = UpperBarState.COLLAPSED
+                renderUpperAttrRow(animate = true)
+            }
+        }
+    }
+
+    private fun selectedColorIndex(): Int {
+        val idx = palette.indexOf(binding.canvasView.currentColor)
+        return if (idx >= 0) idx else 0
+    }
+
+    private fun selectedStrokeIndex(): Int {
+        return (binding.canvasView.strokeLevel - AnnotationCanvasView.MIN_LEVEL)
+            .coerceIn(0, strokeDotViews.lastIndex)
+    }
+
+    private fun updateUpperDotStyles() {
+        val selC = selectedColorIndex()
+        val selS = selectedStrokeIndex()
+
+        colorDotViews.forEachIndexed { idx, view ->
+            val colorInt = palette[idx]
+            val ringWhite = idx == selC
+            val isVeryDark = colorInt == Color.parseColor("#111111")
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorInt)
+                when {
+                    ringWhite -> setStroke((2.6f * density).toInt(), Color.WHITE)
+                    isVeryDark -> setStroke((1.3f * density).toInt(), Color.parseColor("#4B5563"))
+                }
+            }
+        }
+
+        strokeDotViews.forEachIndexed { idx, container ->
+            val ringWhite = idx == selS
+            container.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.BLACK)
+                setStroke(
+                    ((if (ringWhite) 2.5f else 1.3f) * density).toInt(),
+                    if (ringWhite) Color.WHITE else Color.parseColor("#525252")
+                )
+            }
+        }
+    }
+
+    private fun applyUpperZOrder(prevState: UpperBarState, newState: UpperBarState, selC: Int, selS: Int) {
+        val colorPrimary = newState == UpperBarState.COLOR_EXPANDED ||
+            (newState == UpperBarState.COLLAPSED && prevState == UpperBarState.COLOR_EXPANDED)
+
+        fun bringColorsOrdered() {
+            (0 until colorDotViews.size)
+                .filter { it != selC }
+                .sortedByDescending { abs(it - selC) }
+                .forEach { colorDotViews[it].bringToFront() }
+            colorDotViews[selC].bringToFront()
+        }
+
+        fun bringStrokesOrdered() {
+            (0 until strokeDotViews.size)
+                .filter { it != selS }
+                .sortedByDescending { abs(it - selS) }
+                .forEach { strokeDotViews[it].bringToFront() }
+            strokeDotViews[selS].bringToFront()
+        }
+
+        if (colorPrimary) {
+            bringStrokesOrdered()
+            bringColorsOrdered()
+        } else {
+            bringColorsOrdered()
+            bringStrokesOrdered()
+        }
+        if (binding.canvasView.hasSelectedAction && newState == UpperBarState.COLLAPSED) {
+            trashButtonView.bringToFront()
+        }
+    }
+
+    private fun syncUpperVisibility(animate: Boolean) {
+        val shouldShow = binding.canvasView.hasSelectedAction ||
+            binding.canvasView.currentTool != AnnotationCanvasView.Tool.MOSAIC
+        if (!shouldShow && upperState != UpperBarState.COLLAPSED) {
+            upperState = UpperBarState.COLLAPSED
+            renderUpperAttrRow(animate = false)
+        }
+        val changed = shouldShow != upperVisible
+        upperVisible = shouldShow
+        val row = binding.upperAttrRow
+        row.animate().cancel()
+
+        if (!animate || !changed) {
+            row.alpha = if (shouldShow) 1f else 0f
+            row.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
+            updateUpperClickability()
+            return
+        }
+
+        if (shouldShow) {
+            row.visibility = View.VISIBLE
+            updateUpperClickability()
+            row.animate()
                 .alpha(1f)
-                .setDuration(durationMs)
-                .setInterpolator(stretchInterpolator)
+                .setDuration(190L)
+                .setInterpolator(fluidInterpolator)
+                .setListener(null)
+                .start()
+        } else {
+            disableAllUpperClicks()
+            row.animate()
+                .alpha(0f)
+                .setDuration(160L)
+                .setInterpolator(fluidInterpolator)
+                .setListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (!upperVisible) {
+                            row.visibility = View.INVISIBLE
+                        }
+                    }
+                })
                 .start()
         }
     }
 
-    // ==================== Row 1: Unified Color + Center Trash + Stroke Bar ====================
+    private fun disableAllUpperClicks() {
+        colorDotViews.forEach { it.isClickable = false }
+        strokeDotViews.forEach { it.isClickable = false }
+        trashButtonView.isClickable = false
+    }
 
-    private fun renderUpperAttrRow(animate: Boolean = true, animateTrash: Boolean = false) {
-        val row = binding.upperAttrRow
-        row.removeAllViews()
-        val circlePx = (36 * density).toInt()
-
+    private fun updateUpperClickability() {
+        if (!upperVisible) {
+            disableAllUpperClicks()
+            return
+        }
+        val selC = selectedColorIndex()
+        val selS = selectedStrokeIndex()
         when (upperState) {
             UpperBarState.COLLAPSED -> {
-                row.gravity = Gravity.CENTER
-                val colorBtn = makeColorDotView(
-                    color = binding.canvasView.currentColor,
-                    sizePx = circlePx,
-                    ringWhite = true
-                ) {
-                    upperState = UpperBarState.COLOR_EXPANDED
-                    expandedBottomTool = null
-                    renderUpperAttrRow(animate = true)
-                    renderBottomToolRow(animate = false)
-                }
-                val strokeBtn = makeStrokeDotView(
-                    level = binding.canvasView.strokeLevel,
-                    sizePx = circlePx,
-                    ringWhite = false
-                ) {
-                    upperState = UpperBarState.STROKE_EXPANDED
-                    expandedBottomTool = null
-                    renderUpperAttrRow(animate = true)
-                    renderBottomToolRow(animate = false)
-                }
-
-                row.addView(colorBtn)
-                if (binding.canvasView.hasSelectedAction) {
-                    // 2nd Edit State: display centered Trash Can button in the middle of the bottom menu
-                    val gapPx = (32 * density).toInt()
-                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
-                    val trashBtn = makeTrashDeleteButton()
-                    row.addView(trashBtn)
-                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(gapPx, 1) })
-                    if (animateTrash) {
-                        animateHorizontalStretch(trashBtn, pivotFraction = 0.5f, startScaleX = 0.2f, durationMs = 200L)
-                    }
-                } else {
-                    row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((54 * density).toInt(), 1) })
-                }
-                row.addView(strokeBtn)
-
-                if (animate && !animateTrash) {
-                    animateHorizontalStretch(row, pivotFraction = 0.5f, startScaleX = 0.72f, durationMs = 180L)
-                }
+                colorDotViews.forEachIndexed { i, v -> v.isClickable = (i == selC) }
+                strokeDotViews.forEachIndexed { i, v -> v.isClickable = (i == selS) }
+                trashButtonView.isClickable = binding.canvasView.hasSelectedAction
             }
-
             UpperBarState.COLOR_EXPANDED -> {
-                row.gravity = Gravity.CENTER_VERTICAL
-                val colorsGroup = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                palette.forEach { colorInt ->
-                    val selected = binding.canvasView.currentColor == colorInt
-                    val holder = FrameLayout(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    }
-                    val dot = makeColorDotView(
-                        color = colorInt,
-                        sizePx = circlePx,
-                        ringWhite = selected
-                    ) {
-                        binding.canvasView.applyColor(colorInt)
-                        upperState = UpperBarState.COLLAPSED
-                        renderUpperAttrRow(animate = true)
-                    }
-                    holder.addView(dot, FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER))
-                    colorsGroup.addView(holder)
-                }
-                row.addView(colorsGroup)
-                row.addView(makeVerticalDivider(24))
-                val collapsedStroke = makeStrokeDotView(
-                    level = binding.canvasView.strokeLevel,
-                    sizePx = circlePx,
-                    ringWhite = true
-                ) {
-                    upperState = UpperBarState.STROKE_EXPANDED
-                    renderUpperAttrRow(animate = true)
-                }
-                row.addView(collapsedStroke)
-
-                if (animate) {
-                    animateHorizontalStretch(colorsGroup, pivotFraction = 0f, startScaleX = 0.18f, durationMs = 220L)
-                }
+                colorDotViews.forEach { it.isClickable = true }
+                strokeDotViews.forEachIndexed { i, v -> v.isClickable = (i == selS) }
+                trashButtonView.isClickable = false
             }
-
             UpperBarState.STROKE_EXPANDED -> {
-                row.gravity = Gravity.CENTER_VERTICAL
-                val collapsedColor = makeColorDotView(
-                    color = binding.canvasView.currentColor,
-                    sizePx = circlePx,
-                    ringWhite = true
-                ) {
-                    upperState = UpperBarState.COLOR_EXPANDED
-                    renderUpperAttrRow(animate = true)
-                }
-                row.addView(collapsedColor)
-                row.addView(makeVerticalDivider(24))
-
-                val strokesGroup = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                for (lvl in AnnotationCanvasView.MIN_LEVEL..AnnotationCanvasView.MAX_LEVEL) {
-                    val selected = binding.canvasView.strokeLevel == lvl
-                    val holder = FrameLayout(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    }
-                    val dot = makeStrokeDotView(
-                        level = lvl,
-                        sizePx = circlePx,
-                        ringWhite = selected
-                    ) {
-                        binding.canvasView.applyStrokeLevel(lvl)
-                        upperState = UpperBarState.COLLAPSED
-                        renderUpperAttrRow(animate = true)
-                    }
-                    holder.addView(dot, FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER))
-                    strokesGroup.addView(holder)
-                }
-                row.addView(strokesGroup)
-
-                if (animate) {
-                    animateHorizontalStretch(strokesGroup, pivotFraction = 1f, startScaleX = 0.18f, durationMs = 220L)
-                }
+                colorDotViews.forEachIndexed { i, v -> v.isClickable = (i == selC) }
+                strokeDotViews.forEach { it.isClickable = true }
+                trashButtonView.isClickable = false
             }
         }
     }
 
-    private fun makeTrashDeleteButton(): FrameLayout {
-        val sizePx = (40 * density).toInt()
+    private fun renderUpperAttrRow(animate: Boolean = true) {
+        val row = binding.upperAttrRow
+        val contentW = (row.width - row.paddingLeft - row.paddingRight).toFloat()
+        updateUpperDotStyles()
+        if (contentW <= 0f) {
+            lastUpperState = upperState
+            return
+        }
+
+        val prevState = lastUpperState
+        val newState = upperState
+        lastUpperState = newState
+
+        val selC = selectedColorIndex()
+        val selS = selectedStrokeIndex()
+        val hasTrash = binding.canvasView.hasSelectedAction && newState == UpperBarState.COLLAPSED
+        val isCrossSwitch = (prevState == UpperBarState.COLOR_EXPANDED && newState == UpperBarState.STROKE_EXPANDED) ||
+            (prevState == UpperBarState.STROKE_EXPANDED && newState == UpperBarState.COLOR_EXPANDED)
+
+        upperAnimator?.cancel()
+        upperAnimator = null
+        applyUpperZOrder(prevState, newState, selC, selS)
+
+        fun slotCenterX(col: Int): Float = contentW * (col + 0.5f) / 6f
+        val halfGap = if (hasTrash) 74f * density else 46f * density
+        val collapsedLeftX = contentW * 0.5f - halfGap
+        val collapsedRightX = contentW * 0.5f + halfGap
+        val centerX = contentW * 0.5f
+
+        val specs = mutableListOf<ViewAnimSpec>()
+
+        colorDotViews.forEachIndexed { idx, view ->
+            val targetCenter = when (newState) {
+                UpperBarState.COLLAPSED -> collapsedLeftX
+                UpperBarState.COLOR_EXPANDED -> slotCenterX(idx)
+                UpperBarState.STROKE_EXPANDED -> slotCenterX(0)
+            }
+            val targetVisible = when (newState) {
+                UpperBarState.COLOR_EXPANDED -> true
+                UpperBarState.COLLAPSED, UpperBarState.STROKE_EXPANDED -> idx == selC
+            }
+            val targetTx = targetCenter - circlePx * 0.5f
+            val targetAlpha = if (targetVisible) 1f else 0f
+            val targetScale = if (targetVisible) 1f else 0.92f
+            val startAlpha = if (view.visibility == View.VISIBLE) view.alpha else 0f
+            val startScale = if (view.visibility == View.VISIBLE) view.scaleX else 0.92f
+            val role = when {
+                startAlpha > 0.5f && targetAlpha > 0.5f -> UpperAnimRole.GLIDE
+                targetAlpha > 0.5f -> UpperAnimRole.EMERGE
+                startAlpha > 0.02f -> UpperAnimRole.CONVERGE
+                else -> UpperAnimRole.HIDDEN_FOLLOW
+            }
+            val delay = if (isCrossSwitch && role == UpperAnimRole.EMERGE) 0.08f else 0f
+            specs.add(
+                ViewAnimSpec(
+                    view = view,
+                    startTx = view.translationX,
+                    targetTx = targetTx,
+                    startAlpha = startAlpha,
+                    targetAlpha = targetAlpha,
+                    startScale = startScale,
+                    targetScale = targetScale,
+                    role = role,
+                    delayFraction = delay
+                )
+            )
+        }
+
+        strokeDotViews.forEachIndexed { idx, view ->
+            val targetCenter = when (newState) {
+                UpperBarState.COLLAPSED -> collapsedRightX
+                UpperBarState.COLOR_EXPANDED -> slotCenterX(5)
+                UpperBarState.STROKE_EXPANDED -> slotCenterX(idx + 1)
+            }
+            val targetVisible = when (newState) {
+                UpperBarState.STROKE_EXPANDED -> true
+                UpperBarState.COLLAPSED, UpperBarState.COLOR_EXPANDED -> idx == selS
+            }
+            val targetTx = targetCenter - circlePx * 0.5f
+            val targetAlpha = if (targetVisible) 1f else 0f
+            val targetScale = if (targetVisible) 1f else 0.92f
+            val startAlpha = if (view.visibility == View.VISIBLE) view.alpha else 0f
+            val startScale = if (view.visibility == View.VISIBLE) view.scaleX else 0.92f
+            val role = when {
+                startAlpha > 0.5f && targetAlpha > 0.5f -> UpperAnimRole.GLIDE
+                targetAlpha > 0.5f -> UpperAnimRole.EMERGE
+                startAlpha > 0.02f -> UpperAnimRole.CONVERGE
+                else -> UpperAnimRole.HIDDEN_FOLLOW
+            }
+            val delay = if (isCrossSwitch && role == UpperAnimRole.EMERGE) 0.08f else 0f
+            specs.add(
+                ViewAnimSpec(
+                    view = view,
+                    startTx = view.translationX,
+                    targetTx = targetTx,
+                    startAlpha = startAlpha,
+                    targetAlpha = targetAlpha,
+                    startScale = startScale,
+                    targetScale = targetScale,
+                    role = role,
+                    delayFraction = delay
+                )
+            )
+        }
+
+        // Center trash button (2nd Edit State)
+        val trashTargetTx = centerX - trashPx * 0.5f
+        val trashStartAlpha = if (trashButtonView.visibility == View.VISIBLE) trashButtonView.alpha else 0f
+        val trashStartScale = if (trashButtonView.visibility == View.VISIBLE) trashButtonView.scaleX else 0.45f
+        val trashTargetAlpha = if (hasTrash) 1f else 0f
+        val trashTargetScale = if (hasTrash) 1f else 0.45f
+        val trashRole = when {
+            hasTrash && trashStartAlpha < 0.99f -> UpperAnimRole.TRASH_IN
+            !hasTrash && trashStartAlpha > 0.01f -> UpperAnimRole.TRASH_OUT
+            hasTrash -> UpperAnimRole.GLIDE
+            else -> UpperAnimRole.HIDDEN_FOLLOW
+        }
+        specs.add(
+            ViewAnimSpec(
+                view = trashButtonView,
+                startTx = trashTargetTx,
+                targetTx = trashTargetTx,
+                startAlpha = trashStartAlpha,
+                targetAlpha = trashTargetAlpha,
+                startScale = trashStartScale,
+                targetScale = trashTargetScale,
+                role = trashRole
+            )
+        )
+
+        updateUpperClickability()
+
+        if (!animate) {
+            specs.forEach { s ->
+                s.view.translationX = s.targetTx
+                s.view.alpha = s.targetAlpha
+                s.view.scaleX = s.targetScale
+                s.view.scaleY = s.targetScale
+                s.view.visibility = if (s.targetAlpha > 0f) View.VISIBLE else View.INVISIBLE
+            }
+            return
+        }
+
+        // Make participating views visible before running
+        specs.forEach { s ->
+            if (s.startAlpha > 0f || s.targetAlpha > 0f) {
+                s.view.visibility = View.VISIBLE
+            } else {
+                s.view.visibility = View.INVISIBLE
+            }
+        }
+
+        val durationMs = when {
+            isCrossSwitch -> 340L
+            prevState == newState -> 260L
+            else -> 300L
+        }
+
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            addUpdateListener { va ->
+                val rawT = va.animatedValue as Float
+                specs.forEach { s ->
+                    val localT = if (s.delayFraction > 0f) {
+                        ((rawT - s.delayFraction) / (1f - s.delayFraction)).coerceIn(0f, 1f)
+                    } else {
+                        rawT
+                    }
+                    val easedT = fluidInterpolator.getInterpolation(localT)
+                    s.view.translationX = lerp(s.startTx, s.targetTx, easedT)
+
+                    when (s.role) {
+                        UpperAnimRole.GLIDE -> {
+                            s.view.alpha = 1f
+                            s.view.scaleX = 1f
+                            s.view.scaleY = 1f
+                        }
+                        UpperAnimRole.EMERGE -> {
+                            // Fan out cleanly while fading in as dots separate from underneath
+                            val alphaProgress = ((localT - 0.04f) / 0.64f).coerceIn(0f, 1f)
+                            s.view.alpha = lerp(s.startAlpha, 1f, alphaProgress)
+                            val sc = lerp(s.startScale, 1f, easedT)
+                            s.view.scaleX = sc
+                            s.view.scaleY = sc
+                        }
+                        UpperAnimRole.CONVERGE -> {
+                            // Keep converging dots rich while overlapping/stacking, then tuck cleanly under top dot
+                            val alpha = if (isCrossSwitch) {
+                                val fadeP = ((rawT - 0.22f) / 0.56f).coerceIn(0f, 1f)
+                                lerp(s.startAlpha, 0f, fadeP)
+                            } else {
+                                if (rawT <= 0.45f) {
+                                    lerp(s.startAlpha, s.startAlpha * 0.84f, rawT / 0.45f)
+                                } else {
+                                    val fadeP = ((rawT - 0.45f) / 0.51f).coerceIn(0f, 1f)
+                                    lerp(s.startAlpha * 0.84f, 0f, fadeP)
+                                }
+                            }
+                            s.view.alpha = alpha.coerceIn(0f, 1f)
+                            val sc = lerp(s.startScale, s.targetScale, easedT)
+                            s.view.scaleX = sc
+                            s.view.scaleY = sc
+                        }
+                        UpperAnimRole.HIDDEN_FOLLOW -> {
+                            s.view.alpha = 0f
+                            s.view.scaleX = s.targetScale
+                            s.view.scaleY = s.targetScale
+                        }
+                        UpperAnimRole.TRASH_IN -> {
+                            val popP = ((rawT - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                            val popEased = popInterpolator.getInterpolation(popP)
+                            s.view.alpha = lerp(s.startAlpha, 1f, (popP / 0.55f).coerceIn(0f, 1f))
+                            val sc = lerp(s.startScale, 1f, popEased).coerceAtLeast(0.01f)
+                            s.view.scaleX = sc
+                            s.view.scaleY = sc
+                        }
+                        UpperAnimRole.TRASH_OUT -> {
+                            val outP = (rawT / 0.55f).coerceIn(0f, 1f)
+                            val outEased = fluidInterpolator.getInterpolation(outP)
+                            s.view.alpha = lerp(s.startAlpha, 0f, outP)
+                            val sc = lerp(s.startScale, s.targetScale, outEased)
+                            s.view.scaleX = sc
+                            s.view.scaleY = sc
+                        }
+                    }
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (upperAnimator === animation) {
+                        upperAnimator = null
+                    }
+                    if (!cancelled) {
+                        specs.forEach { s ->
+                            s.view.translationX = s.targetTx
+                            s.view.alpha = s.targetAlpha
+                            s.view.scaleX = s.targetScale
+                            s.view.scaleY = s.targetScale
+                            s.view.visibility = if (s.targetAlpha > 0f) View.VISIBLE else View.INVISIBLE
+                        }
+                    }
+                }
+            })
+        }
+        upperAnimator = animator
+        animator.start()
+    }
+
+    private fun createTrashDeleteButton(): FrameLayout {
         val iconPx = (20 * density).toInt()
         val btn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+            layoutParams = FrameLayout.LayoutParams(
+                trashPx,
+                trashPx,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
             contentDescription = "删除选中标识"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -347,23 +734,7 @@ class ImageEditorActivity : AppCompatActivity() {
         return btn
     }
 
-    private fun makeColorDotView(color: Int, sizePx: Int, ringWhite: Boolean, onClick: () -> Unit): View {
-        val isVeryDark = color == Color.parseColor("#111111")
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(color)
-                when {
-                    ringWhite -> setStroke((2.6f * density).toInt(), Color.WHITE)
-                    isVeryDark -> setStroke((1.3f * density).toInt(), Color.parseColor("#4B5563"))
-                }
-            }
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun makeStrokeDotView(level: Int, sizePx: Int, ringWhite: Boolean, onClick: () -> Unit): View {
+    private fun createStrokeDotContainer(level: Int, onClick: () -> Unit): FrameLayout {
         val innerDp = when (level.coerceIn(1, 5)) {
             1 -> 6f
             2 -> 10f
@@ -373,15 +744,12 @@ class ImageEditorActivity : AppCompatActivity() {
         }
         val innerPx = (innerDp * density).toInt()
         val container = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.BLACK)
-                setStroke(
-                    ((if (ringWhite) 2.5f else 1.3f) * density).toInt(),
-                    if (ringWhite) Color.WHITE else Color.parseColor("#525252")
-                )
-            }
+            layoutParams = FrameLayout.LayoutParams(
+                circlePx,
+                circlePx,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
+            contentDescription = "笔触${level}级"
             setOnClickListener { onClick() }
         }
         val dot = View(this).apply {
@@ -394,220 +762,590 @@ class ImageEditorActivity : AppCompatActivity() {
         return container
     }
 
-    // ==================== Row 2: 6 Pure-Icon Tools + Pure-Icon Inline Expansion Zones ====================
+    // ==================== Row 2: Persistent 6 Tools + Fluid Pure-Icon Inline Expansion ====================
+
+    private fun initBottomToolRow() {
+        val row = binding.bottomToolRow
+        row.removeAllViews()
+        mainToolViews.clear()
+        activeExpandViews.clear()
+        exitingExpandViews.clear()
+
+        bottomDividerView = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                (1 * density).toInt().coerceAtLeast(1),
+                (28 * density).toInt(),
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
+            setBackgroundColor(Color.parseColor("#2AFFFFFF"))
+            alpha = 0f
+            visibility = View.INVISIBLE
+        }
+        row.addView(bottomDividerView)
+
+        mainToolOrder.forEach { tool ->
+            val btn = createCircularIconButton(
+                iconRes = iconForMainTool(tool),
+                active = binding.canvasView.currentTool == tool,
+                contentDesc = nameForTool(tool),
+                sizeDp = 44
+            ) {
+                onMainToolClicked(tool)
+            }
+            mainToolViews.add(btn)
+            row.addView(btn)
+        }
+
+        row.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && v.width != lastBottomWidth) {
+                lastBottomWidth = v.width
+                renderBottomToolRow(animate = false)
+            }
+        }
+    }
+
+    private fun onMainToolClicked(tool: AnnotationCanvasView.Tool) {
+        if (expandedBottomTool == tool) {
+            expandedBottomTool = null
+            renderBottomToolRow(animate = true)
+            return
+        }
+
+        val switchingDifferentTool = binding.canvasView.currentTool != tool
+        if (switchingDifferentTool && binding.canvasView.hasSelectedAction) {
+            binding.canvasView.clearSelection()
+        }
+        binding.canvasView.currentTool = tool
+        val hadUpperExpanded = upperState != UpperBarState.COLLAPSED
+        upperState = UpperBarState.COLLAPSED
+        expandedBottomTool = tool
+
+        syncUpperVisibility(animate = true)
+        if (hadUpperExpanded) {
+            renderUpperAttrRow(animate = true)
+        }
+        renderBottomToolRow(animate = true)
+    }
+
+    private fun refreshMainToolButtons(pulseSelected: Boolean = false) {
+        mainToolOrder.forEachIndexed { idx, tool ->
+            val btn = mainToolViews.getOrNull(idx) ?: return@forEachIndexed
+            val isSelected = binding.canvasView.currentTool == tool
+            styleCircularIconButton(btn, iconForMainTool(tool), active = isSelected)
+            if (pulseSelected && isSelected) {
+                pulseView(btn)
+            }
+        }
+    }
+
+    private fun pulseView(view: View) {
+        view.animate().cancel()
+        view.scaleX = 0.88f
+        view.scaleY = 0.88f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(180L)
+            .setInterpolator(popInterpolator)
+            .start()
+    }
+
+    private fun clearExitingExpandViews() {
+        val row = binding.bottomToolRow
+        exitingExpandViews.forEach { row.removeView(it) }
+        exitingExpandViews.clear()
+    }
 
     private fun renderBottomToolRow(animate: Boolean = true) {
         val row = binding.bottomToolRow
-        row.removeAllViews()
+        val contentW = (row.width - row.paddingLeft - row.paddingRight).toFloat()
+        refreshMainToolButtons(pulseSelected = false)
+        if (contentW <= 0f) {
+            lastExpandedBottomTool = expandedBottomTool
+            return
+        }
 
-        val expanded = expandedBottomTool
-        if (expanded == null) {
-            val tools = listOf(
-                AnnotationCanvasView.Tool.ARROW,
-                AnnotationCanvasView.Tool.SHAPE,
-                AnnotationCanvasView.Tool.PEN,
-                AnnotationCanvasView.Tool.TEXT,
-                AnnotationCanvasView.Tool.MOSAIC,
-                AnnotationCanvasView.Tool.NUMBER
-            )
-            tools.forEach { tool ->
-                val isSelected = binding.canvasView.currentTool == tool
-                val holder = FrameLayout(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-                }
-                val btn = makeCircularIconButton(
-                    iconRes = iconForMainTool(tool),
-                    active = isSelected,
-                    contentDesc = nameForTool(tool)
-                ) {
-                    val switchingDifferentTool = binding.canvasView.currentTool != tool
-                    if (switchingDifferentTool && binding.canvasView.hasSelectedAction) {
-                        // Clicking another tool exits 2nd Edit State
-                        binding.canvasView.clearSelection()
-                    }
-                    binding.canvasView.currentTool = tool
-                    upperState = UpperBarState.COLLAPSED
-                    expandedBottomTool = tool
-                    renderUpperAttrRow(animate = false)
-                    renderBottomToolRow(animate = true)
-                }
-                holder.addView(btn, FrameLayout.LayoutParams(btn.layoutParams.width, btn.layoutParams.height, Gravity.CENTER))
-                row.addView(holder)
+        val prevExpanded = lastExpandedBottomTool
+        val newExpanded = expandedBottomTool
+        lastExpandedBottomTool = newExpanded
+
+        bottomAnimator?.cancel()
+        bottomAnimator = null
+        clearExitingExpandViews()
+
+        fun slotCenterX(col: Int): Float = contentW * (col + 0.5f) / 6f
+        val leftAnchorX = maxOf(slotCenterX(0), mainToolPx * 0.5f)
+        val dividerW = bottomDividerView.layoutParams.width
+        val dividerCenterX = leftAnchorX + mainToolPx * 0.5f + 10f * density
+        val dividerTx = dividerCenterX - dividerW * 0.5f
+        val zoneStart = dividerCenterX + 10f * density
+        val zoneWidth = (contentW - zoneStart).coerceAtLeast(1f)
+
+        bottomDividerView.translationX = dividerTx
+
+        if (newExpanded == null) {
+            // Collapse: retract existing expansion options into left anchor while gliding 6 main tools home
+            exitingExpandViews.addAll(activeExpandViews)
+            activeExpandViews.clear()
+            exitingExpandViews.forEach { it.isClickable = false }
+
+            val anchorIdx = prevExpanded?.let { mainToolOrder.indexOf(it) }?.takeIf { it >= 0 }
+            if (anchorIdx != null) {
+                mainToolViews[anchorIdx].bringToFront()
             }
-            if (animate) {
-                animateHorizontalStretch(row, pivotFraction = 0.08f, startScaleX = 0.78f, durationMs = 190L)
+
+            mainToolViews.forEach { it.isClickable = true }
+
+            val mainSpecs = mainToolViews.mapIndexed { idx, view ->
+                val targetTx = slotCenterX(idx) - mainToolPx * 0.5f
+                val startAlpha = if (view.visibility == View.VISIBLE) view.alpha else 0f
+                val startScale = if (view.visibility == View.VISIBLE) view.scaleX else 0.86f
+                val startTx = if (startAlpha <= 0.01f) {
+                    lerp(targetTx, leftAnchorX - mainToolPx * 0.5f, 0.38f)
+                } else {
+                    view.translationX
+                }
+                ViewAnimSpec(
+                    view = view,
+                    startTx = startTx,
+                    targetTx = targetTx,
+                    startAlpha = startAlpha,
+                    targetAlpha = 1f,
+                    startScale = startScale,
+                    targetScale = 1f,
+                    role = if (idx == anchorIdx) UpperAnimRole.GLIDE else UpperAnimRole.EMERGE
+                )
+            }
+
+            val exitSpecs = exitingExpandViews.map { view ->
+                val vw = view.layoutParams.width.coerceAtLeast(1)
+                ViewAnimSpec(
+                    view = view,
+                    startTx = view.translationX,
+                    targetTx = leftAnchorX - vw * 0.5f,
+                    startAlpha = view.alpha,
+                    targetAlpha = 0f,
+                    startScale = view.scaleX,
+                    targetScale = 0.86f,
+                    role = UpperAnimRole.CONVERGE
+                )
+            }
+
+            val divStartAlpha = if (bottomDividerView.visibility == View.VISIBLE) bottomDividerView.alpha else 0f
+
+            if (!animate) {
+                clearExitingExpandViews()
+                bottomDividerView.alpha = 0f
+                bottomDividerView.scaleY = 0.35f
+                bottomDividerView.visibility = View.INVISIBLE
+                mainSpecs.forEach { s ->
+                    s.view.translationX = s.targetTx
+                    s.view.alpha = 1f
+                    s.view.scaleX = 1f
+                    s.view.scaleY = 1f
+                    s.view.visibility = View.VISIBLE
+                }
+                return
+            }
+
+            mainSpecs.forEach { it.view.visibility = View.VISIBLE }
+            if (divStartAlpha > 0f) bottomDividerView.visibility = View.VISIBLE
+
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 290L
+                addUpdateListener { va ->
+                    val rawT = va.animatedValue as Float
+                    val easedT = fluidInterpolator.getInterpolation(rawT)
+
+                    // Exiting expansion options magnetically converge back into left anchor
+                    exitSpecs.forEach { s ->
+                        s.view.translationX = lerp(s.startTx, s.targetTx, easedT)
+                        val alpha = if (rawT <= 0.38f) {
+                            lerp(s.startAlpha, s.startAlpha * 0.82f, rawT / 0.38f)
+                        } else {
+                            val fadeP = ((rawT - 0.38f) / 0.48f).coerceIn(0f, 1f)
+                            lerp(s.startAlpha * 0.82f, 0f, fadeP)
+                        }
+                        s.view.alpha = alpha.coerceIn(0f, 1f)
+                        val sc = lerp(s.startScale, s.targetScale, easedT)
+                        s.view.scaleX = sc
+                        s.view.scaleY = sc
+                    }
+
+                    // Divider fades out smoothly
+                    if (divStartAlpha > 0f) {
+                        val divP = (rawT / 0.42f).coerceIn(0f, 1f)
+                        bottomDividerView.alpha = lerp(divStartAlpha, 0f, divP)
+                        bottomDividerView.scaleY = lerp(1f, 0.35f, divP)
+                    }
+
+                    // 6 main tools smoothly glide & fan back to their home slots
+                    mainSpecs.forEach { s ->
+                        s.view.translationX = lerp(s.startTx, s.targetTx, easedT)
+                        if (s.role == UpperAnimRole.GLIDE) {
+                            s.view.alpha = 1f
+                            s.view.scaleX = 1f
+                            s.view.scaleY = 1f
+                        } else {
+                            val fadeP = ((rawT - 0.12f) / 0.66f).coerceIn(0f, 1f)
+                            s.view.alpha = lerp(s.startAlpha, 1f, fadeP)
+                            val sc = lerp(s.startScale, 1f, easedT)
+                            s.view.scaleX = sc
+                            s.view.scaleY = sc
+                        }
+                    }
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (bottomAnimator === animation) {
+                            bottomAnimator = null
+                        }
+                        clearExitingExpandViews()
+                        if (!cancelled) {
+                            bottomDividerView.alpha = 0f
+                            bottomDividerView.scaleY = 0.35f
+                            bottomDividerView.visibility = View.INVISIBLE
+                            mainSpecs.forEach { s ->
+                                s.view.translationX = s.targetTx
+                                s.view.alpha = 1f
+                                s.view.scaleX = 1f
+                                s.view.scaleY = 1f
+                                s.view.visibility = View.VISIBLE
+                            }
+                        }
+                    }
+                })
+            }
+            bottomAnimator = animator
+            animator.start()
+            return
+        }
+
+        // Expanded state: glide tapped main tool to left anchor & fan out sub-tool options cleanly
+        val anchorIdx = mainToolOrder.indexOf(newExpanded).coerceAtLeast(0)
+
+        // Remove any previous active expand views before creating fresh ones for newExpanded
+        activeExpandViews.forEach { row.removeView(it) }
+        activeExpandViews.clear()
+
+        val optionViews = buildExpansionOptionViews(newExpanded)
+        val count = optionViews.size.coerceAtLeast(1)
+
+        optionViews.forEach { opt ->
+            row.addView(opt)
+            activeExpandViews.add(opt)
+        }
+        // Keep the anchored main tool button on top of emerging options and fading peers
+        bottomDividerView.bringToFront()
+        mainToolViews[anchorIdx].bringToFront()
+
+        mainToolViews.forEachIndexed { idx, view ->
+            view.isClickable = (idx == anchorIdx)
+        }
+
+        val mainSpecs = mainToolViews.mapIndexed { idx, view ->
+            val homeTx = slotCenterX(idx) - mainToolPx * 0.5f
+            val anchorTx = leftAnchorX - mainToolPx * 0.5f
+            val targetTx = if (idx == anchorIdx) anchorTx else lerp(homeTx, anchorTx, 0.38f)
+            val startAlpha = if (view.visibility == View.VISIBLE) view.alpha else 0f
+            val startScale = if (view.visibility == View.VISIBLE) view.scaleX else 0.86f
+            ViewAnimSpec(
+                view = view,
+                startTx = view.translationX,
+                targetTx = targetTx,
+                startAlpha = startAlpha,
+                targetAlpha = if (idx == anchorIdx) 1f else 0f,
+                startScale = startScale,
+                targetScale = if (idx == anchorIdx) 1f else 0.86f,
+                role = if (idx == anchorIdx) UpperAnimRole.GLIDE else UpperAnimRole.CONVERGE
+            )
+        }
+
+        val optionSpecs = optionViews.mapIndexed { j, opt ->
+            val vw = opt.layoutParams.width.coerceAtLeast(1)
+            val targetCenter = zoneStart + zoneWidth * (j + 0.5f) / count
+            val targetTx = targetCenter - vw * 0.5f
+            val clusteredStartCenter = leftAnchorX + (j * 8f * density).coerceAtMost(24f * density)
+            val startTx = clusteredStartCenter - vw * 0.5f
+            val delay = (j * 0.045f).coerceAtMost(0.18f)
+            ViewAnimSpec(
+                view = opt,
+                startTx = startTx,
+                targetTx = targetTx,
+                startAlpha = 0f,
+                targetAlpha = 1f,
+                startScale = 0.86f,
+                targetScale = 1f,
+                role = UpperAnimRole.EMERGE,
+                delayFraction = delay
+            )
+        }
+
+        if (!animate) {
+            bottomDividerView.alpha = 1f
+            bottomDividerView.scaleY = 1f
+            bottomDividerView.visibility = View.VISIBLE
+            mainSpecs.forEach { s ->
+                s.view.translationX = s.targetTx
+                s.view.alpha = s.targetAlpha
+                s.view.scaleX = s.targetScale
+                s.view.scaleY = s.targetScale
+                s.view.visibility = if (s.targetAlpha > 0f) View.VISIBLE else View.INVISIBLE
+            }
+            optionSpecs.forEach { s ->
+                s.view.translationX = s.targetTx
+                s.view.alpha = 1f
+                s.view.scaleX = 1f
+                s.view.scaleY = 1f
+                s.view.visibility = View.VISIBLE
             }
             return
         }
 
-        // Inline horizontal expansion (pure icons, zero text labels)
-        val leftAnchor = makeCircularIconButton(
-            iconRes = iconForMainTool(expanded),
-            active = true,
-            contentDesc = nameForTool(expanded)
-        ) {
-            expandedBottomTool = null
-            renderBottomToolRow(animate = true)
+        bottomDividerView.visibility = View.VISIBLE
+        bottomDividerView.alpha = 0f
+        bottomDividerView.scaleY = 0.35f
+        mainSpecs.forEach { s ->
+            if (s.startAlpha > 0f || s.targetAlpha > 0f) {
+                s.view.visibility = View.VISIBLE
+            } else {
+                s.view.visibility = View.INVISIBLE
+            }
         }
-        row.addView(leftAnchor)
-        row.addView(makeVerticalDivider(28))
-
-        val expandContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        }
-        row.addView(expandContainer)
-
-        when (expanded) {
-            AnnotationCanvasView.Tool.ARROW -> populateArrowExpansion(expandContainer)
-            AnnotationCanvasView.Tool.SHAPE -> populateShapeExpansion(expandContainer)
-            AnnotationCanvasView.Tool.PEN -> populatePenExpansion(expandContainer)
-            AnnotationCanvasView.Tool.TEXT -> populateTextExpansion(expandContainer)
-            AnnotationCanvasView.Tool.MOSAIC -> populateMosaicExpansion(expandContainer)
-            AnnotationCanvasView.Tool.NUMBER -> populateNumberExpansion(expandContainer)
+        optionSpecs.forEach { s ->
+            s.view.visibility = View.VISIBLE
+            s.view.translationX = s.startTx
+            s.view.alpha = 0f
+            s.view.scaleX = s.startScale
+            s.view.scaleY = s.startScale
         }
 
-        if (animate) {
-            animateHorizontalStretch(expandContainer, pivotFraction = 0f, startScaleX = 0.15f, durationMs = 220L)
-        }
-    }
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 300L
+            addUpdateListener { va ->
+                val rawT = va.animatedValue as Float
+                val easedT = fluidInterpolator.getInterpolation(rawT)
 
-    private fun populateArrowExpansion(container: LinearLayout) {
-        val solid = binding.canvasView.arrowStyle == AnnotationCanvasView.ArrowStyle.SOLID
-        container.addView(
-            makeIconOptionCell(R.drawable.ic_tool_arrow_solid, "实心箭头", active = solid) {
-                binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.SOLID)
-                expandedBottomTool = null
-                renderBottomToolRow(animate = true)
-            }
-        )
-        container.addView(
-            makeIconOptionCell(R.drawable.ic_tool_arrow_hollow, "空心箭头", active = !solid) {
-                binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.HOLLOW)
-                expandedBottomTool = null
-                renderBottomToolRow(animate = true)
-            }
-        )
-    }
-
-    private fun populateShapeExpansion(container: LinearLayout) {
-        val isRect = binding.canvasView.shapeKind == AnnotationCanvasView.ShapeKind.RECT
-        val filled = binding.canvasView.shapeFilled
-
-        container.addView(
-            makeIconOptionCell(
-                iconRes = if (filled) R.drawable.ic_tool_rect_fill else R.drawable.ic_tool_rect,
-                desc = "方框",
-                active = isRect
-            ) {
-                binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.RECT)
-                renderBottomToolRow(animate = false)
-            }
-        )
-        container.addView(
-            makeIconOptionCell(
-                iconRes = if (filled) R.drawable.ic_tool_oval_fill else R.drawable.ic_tool_oval,
-                desc = "圆形",
-                active = !isRect
-            ) {
-                binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.OVAL)
-                renderBottomToolRow(animate = false)
-            }
-        )
-        container.addView(
-            makeIconOptionCell(
-                iconRes = R.drawable.ic_tool_oval_fill,
-                desc = "实心填充",
-                active = filled
-            ) {
-                binding.canvasView.applyShapeFilled(!binding.canvasView.shapeFilled)
-                renderBottomToolRow(animate = false)
-            }
-        )
-    }
-
-    private fun populatePenExpansion(container: LinearLayout) {
-        val isHighlighter = binding.canvasView.penMode == AnnotationCanvasView.PenMode.HIGHLIGHTER
-        val alphaLevel = binding.canvasView.highlighterAlphaLevel
-
-        container.addView(
-            makeIconOptionCell(R.drawable.ic_tool_squiggle, "画笔", active = !isHighlighter, circleDp = 40) {
-                binding.canvasView.penMode = AnnotationCanvasView.PenMode.NORMAL
-                expandedBottomTool = null
-                renderBottomToolRow(animate = true)
-            }
-        )
-        container.addView(
-            makeIconOptionCell(R.drawable.ic_tool_highlighter, "荧光笔", active = isHighlighter, circleDp = 40) {
-                if (binding.canvasView.hasSelectedAction) {
-                    binding.canvasView.clearSelection()
-                }
-                binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
-                renderBottomToolRow(animate = false)
-            }
-        )
-
-        val opacityDefs = listOf(
-            Triple(1, "荧光淡", 75),
-            Triple(2, "荧光中", 145),
-            Triple(3, "荧光浓", 225)
-        )
-        opacityDefs.forEach { (lvl, desc, dotAlpha) ->
-            val selected = isHighlighter && alphaLevel == lvl
-            container.addView(
-                makeOpacityDotCell(desc = desc, innerAlpha = dotAlpha, active = selected) {
-                    if (binding.canvasView.hasSelectedAction) {
-                        binding.canvasView.clearSelection()
+                mainSpecs.forEach { s ->
+                    s.view.translationX = lerp(s.startTx, s.targetTx, easedT)
+                    if (s.role == UpperAnimRole.GLIDE) {
+                        s.view.alpha = 1f
+                        s.view.scaleX = 1f
+                        s.view.scaleY = 1f
+                    } else {
+                        val fadeP = (rawT / 0.50f).coerceIn(0f, 1f)
+                        s.view.alpha = lerp(s.startAlpha, 0f, fadeP)
+                        val sc = lerp(s.startScale, s.targetScale, easedT)
+                        s.view.scaleX = sc
+                        s.view.scaleY = sc
                     }
-                    binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
-                    binding.canvasView.highlighterAlphaLevel = lvl
-                    renderBottomToolRow(animate = false)
                 }
-            )
-        }
-    }
 
-    private fun populateTextExpansion(container: LinearLayout) {
-        val strokeOn = binding.canvasView.textWhiteStrokeEnabled
-        container.addView(
-            makeIconOptionCell(
-                iconRes = R.drawable.ic_tool_text_stroke,
-                desc = "白色外描边",
-                active = strokeOn
-            ) {
-                binding.canvasView.applyTextWhiteStroke(!binding.canvasView.textWhiteStrokeEnabled)
-                renderBottomToolRow(animate = false)
+                val divP = ((rawT - 0.14f) / 0.58f).coerceIn(0f, 1f)
+                bottomDividerView.alpha = divP
+                bottomDividerView.scaleY = lerp(0.35f, 1f, fluidInterpolator.getInterpolation(divP))
+
+                optionSpecs.forEach { s ->
+                    val localT = ((rawT - s.delayFraction) / (1f - s.delayFraction)).coerceIn(0f, 1f)
+                    val optEased = fluidInterpolator.getInterpolation(localT)
+                    s.view.translationX = lerp(s.startTx, s.targetTx, optEased)
+                    s.view.alpha = ((localT - 0.04f) / 0.62f).coerceIn(0f, 1f)
+                    val sc = lerp(s.startScale, 1f, optEased)
+                    s.view.scaleX = sc
+                    s.view.scaleY = sc
+                }
             }
-        )
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (bottomAnimator === animation) {
+                        bottomAnimator = null
+                    }
+                    if (!cancelled) {
+                        bottomDividerView.alpha = 1f
+                        bottomDividerView.scaleY = 1f
+                        bottomDividerView.visibility = View.VISIBLE
+                        mainSpecs.forEach { s ->
+                            s.view.translationX = s.targetTx
+                            s.view.alpha = s.targetAlpha
+                            s.view.scaleX = s.targetScale
+                            s.view.scaleY = s.targetScale
+                            s.view.visibility = if (s.targetAlpha > 0f) View.VISIBLE else View.INVISIBLE
+                        }
+                        optionSpecs.forEach { s ->
+                            s.view.translationX = s.targetTx
+                            s.view.alpha = 1f
+                            s.view.scaleX = 1f
+                            s.view.scaleY = 1f
+                            s.view.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            })
+        }
+        bottomAnimator = animator
+        animator.start()
     }
 
-    private fun populateMosaicExpansion(container: LinearLayout) {
-        for (lvl in AnnotationCanvasView.MIN_LEVEL..AnnotationCanvasView.MAX_LEVEL) {
-            val selected = binding.canvasView.mosaicLevel == lvl
-            container.addView(
-                makeMosaicLevelCell(level = lvl, active = selected) {
-                    binding.canvasView.mosaicLevel = lvl
+    /** Refresh expanded option buttons in-place without re-running the expand/collapse glide. */
+    private fun refreshActiveExpandOptions(pulsedIndex: Int = -1) {
+        val tool = expandedBottomTool ?: return
+        bottomAnimator?.end()
+        refreshMainToolButtons(pulseSelected = false)
+
+        val row = binding.bottomToolRow
+        val contentW = (row.width - row.paddingLeft - row.paddingRight).toFloat()
+        if (contentW <= 0f) return
+
+        val leftAnchorX = maxOf(contentW * 0.5f / 6f, mainToolPx * 0.5f)
+        val dividerCenterX = leftAnchorX + mainToolPx * 0.5f + 10f * density
+        val zoneStart = dividerCenterX + 10f * density
+        val zoneWidth = (contentW - zoneStart).coerceAtLeast(1f)
+
+        activeExpandViews.forEach { row.removeView(it) }
+        activeExpandViews.clear()
+
+        val optionViews = buildExpansionOptionViews(tool)
+        val count = optionViews.size.coerceAtLeast(1)
+        optionViews.forEachIndexed { j, opt ->
+            val vw = opt.layoutParams.width.coerceAtLeast(1)
+            val targetCenter = zoneStart + zoneWidth * (j + 0.5f) / count
+            opt.translationX = targetCenter - vw * 0.5f
+            row.addView(opt)
+            activeExpandViews.add(opt)
+            if (j == pulsedIndex) {
+                pulseView(opt)
+            }
+        }
+        val anchorIdx = mainToolOrder.indexOf(tool).coerceAtLeast(0)
+        mainToolViews[anchorIdx].bringToFront()
+    }
+
+    private fun buildExpansionOptionViews(tool: AnnotationCanvasView.Tool): List<View> = when (tool) {
+        AnnotationCanvasView.Tool.ARROW -> {
+            val solid = binding.canvasView.arrowStyle == AnnotationCanvasView.ArrowStyle.SOLID
+            listOf(
+                createCircularIconButton(R.drawable.ic_tool_arrow_solid, solid, "实心箭头", sizeDp = 42) {
+                    binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.SOLID)
+                    expandedBottomTool = null
+                    renderBottomToolRow(animate = true)
+                },
+                createCircularIconButton(R.drawable.ic_tool_arrow_hollow, !solid, "空心箭头", sizeDp = 42) {
+                    binding.canvasView.applyArrowStyle(AnnotationCanvasView.ArrowStyle.HOLLOW)
                     expandedBottomTool = null
                     renderBottomToolRow(animate = true)
                 }
             )
         }
-    }
-
-    private fun populateNumberExpansion(container: LinearLayout) {
-        val resetOn = binding.canvasView.resetNumberEnabled
-        container.addView(
-            makeIconOptionCell(
-                iconRes = R.drawable.ic_tool_number_reset,
-                desc = "重计数（下次从1开始）",
-                active = resetOn
-            ) {
-                binding.canvasView.resetNumberEnabled = !binding.canvasView.resetNumberEnabled
-                expandedBottomTool = null
-                renderBottomToolRow(animate = true)
+        AnnotationCanvasView.Tool.SHAPE -> {
+            val isRect = binding.canvasView.shapeKind == AnnotationCanvasView.ShapeKind.RECT
+            val filled = binding.canvasView.shapeFilled
+            listOf(
+                createCircularIconButton(
+                    iconRes = if (filled) R.drawable.ic_tool_rect_fill else R.drawable.ic_tool_rect,
+                    active = isRect,
+                    contentDesc = "方框",
+                    sizeDp = 42
+                ) {
+                    binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.RECT)
+                    refreshActiveExpandOptions(pulsedIndex = 0)
+                },
+                createCircularIconButton(
+                    iconRes = if (filled) R.drawable.ic_tool_oval_fill else R.drawable.ic_tool_oval,
+                    active = !isRect,
+                    contentDesc = "圆形",
+                    sizeDp = 42
+                ) {
+                    binding.canvasView.applyShapeKind(AnnotationCanvasView.ShapeKind.OVAL)
+                    refreshActiveExpandOptions(pulsedIndex = 1)
+                },
+                createCircularIconButton(
+                    iconRes = R.drawable.ic_tool_oval_fill,
+                    active = filled,
+                    contentDesc = "实心填充",
+                    sizeDp = 42
+                ) {
+                    binding.canvasView.applyShapeFilled(!binding.canvasView.shapeFilled)
+                    refreshActiveExpandOptions(pulsedIndex = 2)
+                }
+            )
+        }
+        AnnotationCanvasView.Tool.PEN -> {
+            val isHighlighter = binding.canvasView.penMode == AnnotationCanvasView.PenMode.HIGHLIGHTER
+            val alphaLevel = binding.canvasView.highlighterAlphaLevel
+            val list = mutableListOf<View>()
+            list.add(
+                createCircularIconButton(R.drawable.ic_tool_squiggle, !isHighlighter, "画笔", sizeDp = 40) {
+                    binding.canvasView.penMode = AnnotationCanvasView.PenMode.NORMAL
+                    expandedBottomTool = null
+                    renderBottomToolRow(animate = true)
+                }
+            )
+            list.add(
+                createCircularIconButton(R.drawable.ic_tool_highlighter, isHighlighter, "荧光笔", sizeDp = 40) {
+                    if (binding.canvasView.hasSelectedAction) {
+                        binding.canvasView.clearSelection()
+                    }
+                    binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
+                    refreshActiveExpandOptions(pulsedIndex = 1)
+                }
+            )
+            val opacityDefs = listOf(
+                Triple(1, "荧光淡", 75),
+                Triple(2, "荧光中", 145),
+                Triple(3, "荧光浓", 225)
+            )
+            opacityDefs.forEachIndexed { idx, (lvl, desc, dotAlpha) ->
+                val selected = isHighlighter && alphaLevel == lvl
+                list.add(
+                    createOpacityDotButton(desc = desc, innerAlpha = dotAlpha, active = selected) {
+                        if (binding.canvasView.hasSelectedAction) {
+                            binding.canvasView.clearSelection()
+                        }
+                        binding.canvasView.penMode = AnnotationCanvasView.PenMode.HIGHLIGHTER
+                        binding.canvasView.highlighterAlphaLevel = lvl
+                        refreshActiveExpandOptions(pulsedIndex = 2 + idx)
+                    }
+                )
             }
-        )
+            list
+        }
+        AnnotationCanvasView.Tool.TEXT -> {
+            val strokeOn = binding.canvasView.textWhiteStrokeEnabled
+            listOf(
+                createCircularIconButton(R.drawable.ic_tool_text_stroke, strokeOn, "白色外描边", sizeDp = 42) {
+                    binding.canvasView.applyTextWhiteStroke(!binding.canvasView.textWhiteStrokeEnabled)
+                    refreshActiveExpandOptions(pulsedIndex = 0)
+                }
+            )
+        }
+        AnnotationCanvasView.Tool.MOSAIC -> {
+            (AnnotationCanvasView.MIN_LEVEL..AnnotationCanvasView.MAX_LEVEL).map { lvl ->
+                val selected = binding.canvasView.mosaicLevel == lvl
+                createMosaicLevelButton(level = lvl, active = selected) {
+                    binding.canvasView.mosaicLevel = lvl
+                    expandedBottomTool = null
+                    renderBottomToolRow(animate = true)
+                }
+            }
+        }
+        AnnotationCanvasView.Tool.NUMBER -> {
+            val resetOn = binding.canvasView.resetNumberEnabled
+            listOf(
+                createCircularIconButton(R.drawable.ic_tool_number_reset, resetOn, "重计数（下次从1开始）", sizeDp = 42) {
+                    binding.canvasView.resetNumberEnabled = !binding.canvasView.resetNumberEnabled
+                    expandedBottomTool = null
+                    renderBottomToolRow(animate = true)
+                }
+            )
+        }
     }
 
     private fun iconForMainTool(tool: AnnotationCanvasView.Tool): Int = when (tool) {
@@ -647,7 +1385,7 @@ class ImageEditorActivity : AppCompatActivity() {
         AnnotationCanvasView.Tool.NUMBER -> "序号"
     }
 
-    private fun makeCircularIconButton(
+    private fun createCircularIconButton(
         iconRes: Int,
         active: Boolean,
         contentDesc: String,
@@ -657,60 +1395,48 @@ class ImageEditorActivity : AppCompatActivity() {
         val sizePx = (sizeDp * density).toInt()
         val iconPx = ((sizeDp * 0.50f) * density).toInt()
         val btn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+            layoutParams = FrameLayout.LayoutParams(
+                sizePx,
+                sizePx,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
             contentDescription = contentDesc
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#262626"))
-                if (active) {
-                    setStroke((2.4f * density).toInt(), Color.WHITE)
-                }
-            }
             setOnClickListener { onClick() }
         }
         val iv = ImageView(this).apply {
-            setImageResource(iconRes)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         btn.addView(iv, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
+        styleCircularIconButton(btn, iconRes, active)
         return btn
     }
 
-    /** Pure-icon circular cell inside bottom expansion zones (zero text labels). */
-    private fun makeIconOptionCell(
-        iconRes: Int,
-        desc: String,
-        active: Boolean,
-        circleDp: Int = 42,
-        onClick: () -> Unit
-    ): FrameLayout {
-        val holder = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+    private fun styleCircularIconButton(btn: FrameLayout, iconRes: Int, active: Boolean) {
+        btn.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#262626"))
+            if (active) {
+                setStroke((2.4f * density).toInt(), Color.WHITE)
+            }
         }
-        val circle = makeCircularIconButton(
-            iconRes = iconRes,
-            active = active,
-            contentDesc = desc,
-            sizeDp = circleDp,
-            onClick = onClick
-        )
-        holder.addView(circle, FrameLayout.LayoutParams(circle.layoutParams.width, circle.layoutParams.height, Gravity.CENTER))
-        return holder
+        (btn.getChildAt(0) as? ImageView)?.setImageResource(iconRes)
     }
 
-    private fun makeOpacityDotCell(
+    private fun createOpacityDotButton(
         desc: String,
         innerAlpha: Int,
         active: Boolean,
         onClick: () -> Unit
     ): FrameLayout {
-        val holder = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        }
         val sizePx = (38 * density).toInt()
         val innerPx = (18 * density).toInt()
         val circle = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                sizePx,
+                sizePx,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
             contentDescription = desc
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -729,21 +1455,22 @@ class ImageEditorActivity : AppCompatActivity() {
             }
         }
         circle.addView(innerDot, FrameLayout.LayoutParams(innerPx, innerPx, Gravity.CENTER))
-        holder.addView(circle, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
-        return holder
+        return circle
     }
 
-    private fun makeMosaicLevelCell(
+    private fun createMosaicLevelButton(
         level: Int,
         active: Boolean,
         onClick: () -> Unit
     ): FrameLayout {
-        val holder = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        }
         val sizePx = (40 * density).toInt()
         val glyphPx = (19 * density).toInt()
         val circle = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                sizePx,
+                sizePx,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
             contentDescription = "马赛克${level}级"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -757,8 +1484,7 @@ class ImageEditorActivity : AppCompatActivity() {
         }
         val glyph = MosaicLevelGlyphView(this, level)
         circle.addView(glyph, FrameLayout.LayoutParams(glyphPx, glyphPx, Gravity.CENTER))
-        holder.addView(circle, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
-        return holder
+        return circle
     }
 
     private class MosaicLevelGlyphView(
@@ -806,22 +1532,19 @@ class ImageEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeVerticalDivider(heightDp: Int): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                (1 * density).toInt().coerceAtLeast(1),
-                (heightDp * density).toInt()
-            ).apply {
-                marginStart = (10 * density).toInt()
-                marginEnd = (10 * density).toInt()
-            }
-            setBackgroundColor(Color.parseColor("#2AFFFFFF"))
-        }
-    }
+    private fun lerp(start: Float, end: Float, fraction: Float): Float =
+        start + (end - start) * fraction
 
-    private fun updateUndoRedoButtons() {
-        binding.btnUndo.alpha = if (binding.canvasView.canUndo()) 1f else 0.35f
-        binding.btnRedo.alpha = if (binding.canvasView.canRedo()) 1f else 0.35f
+    private fun updateUndoRedoButtons(animate: Boolean) {
+        val undoAlpha = if (binding.canvasView.canUndo()) 1f else 0.35f
+        val redoAlpha = if (binding.canvasView.canRedo()) 1f else 0.35f
+        if (!animate) {
+            binding.btnUndo.alpha = undoAlpha
+            binding.btnRedo.alpha = redoAlpha
+            return
+        }
+        binding.btnUndo.animate().alpha(undoAlpha).setDuration(150L).start()
+        binding.btnRedo.animate().alpha(redoAlpha).setDuration(150L).start()
     }
 
     private fun showTextInputDialog(bmpPoint: PointF) {
@@ -863,16 +1586,23 @@ class ImageEditorActivity : AppCompatActivity() {
             return
         }
         if (upperState != UpperBarState.COLLAPSED || expandedBottomTool != null) {
+            val hadUpper = upperState != UpperBarState.COLLAPSED
+            val hadBottom = expandedBottomTool != null
             upperState = UpperBarState.COLLAPSED
             expandedBottomTool = null
-            renderUpperAttrRow(animate = true)
-            renderBottomToolRow(animate = true)
+            if (hadUpper) renderUpperAttrRow(animate = true)
+            if (hadBottom) renderBottomToolRow(animate = true)
             return
         }
         finishCleanly()
     }
 
     override fun onDestroy() {
+        upperAnimator?.cancel()
+        bottomAnimator?.cancel()
+        binding.upperAttrRow.animate().cancel()
+        binding.btnUndo.animate().cancel()
+        binding.btnRedo.animate().cancel()
         val app = ASnapperApp.from(this)
         app.pinManager.releaseHideToken(HIDE_TOKEN)
         super.onDestroy()

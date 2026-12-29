@@ -245,18 +245,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#000000"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical"
         android:paddingTop="4dp"
         android:paddingBottom="12dp">
 
         <!-- Row 1: Unified shared Color + Stroke aggregate / inline expanded row -->
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/upperAttrRow"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:gravity="center"
-            android:orientation="horizontal"
-            android:paddingHorizontal="16dp" />
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:paddingHorizontal="12dp" />
 
         <View
             android:layout_width="match_parent"
@@ -264,12 +266,12 @@
             android:background="#1AFFFFFF" />
 
         <!-- Row 2: 6 circular dark-gray tool buttons / inline horizontal tool expansion zone -->
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/bottomToolRow"
             android:layout_width="match_parent"
             android:layout_height="70dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:paddingHorizontal="12dp"
             android:paddingTop="6dp" />
     </LinearLayout>
