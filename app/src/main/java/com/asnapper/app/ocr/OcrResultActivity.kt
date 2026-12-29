@@ -159,17 +159,6 @@ class OcrResultActivity : AppCompatActivity() {
             binding.switchAppend.isChecked = !binding.switchAppend.isChecked
         }
 
-        binding.etRecognized.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) {
-                val hasText = !s.isNullOrBlank()
-                val actionAlpha = if (hasText) 1f else 0.45f
-                binding.btnShareText.alpha = actionAlpha
-                binding.btnCopyAll.alpha = actionAlpha
-            }
-        })
-
         binding.btnToggleMerge.setOnClickListener {
             mergeLines = !mergeLines
             binding.btnToggleMerge.text = if (mergeLines) "合并换行：开" else "合并换行：关"
@@ -291,17 +280,16 @@ class OcrResultActivity : AppCompatActivity() {
     private fun renderCombinedOutput() {
         val nonEmpty = selections.map { it.text.trim() }.filter { it.isNotEmpty() }
         val formatted = if (mergeLines) {
-            nonEmpty.joinToString("") { block ->
-                mergeLinesSmartly(block.lines())
-            }
+            val allLines = nonEmpty.flatMap { it.lines() }
+            PaddleOcrEngine.formatCjkLatinSpacing(mergeLinesSmartly(allLines))
         } else {
-            nonEmpty.joinToString("\n")
+            PaddleOcrEngine.formatCjkLatinSpacing(nonEmpty.joinToString("\n"))
         }
-        binding.etRecognized.setText(formatted)
-        binding.etRecognized.setSelection(formatted.length)
+        binding.etRecognized.text = formatted
+        binding.etRecognized.scrollTo(0, 0)
     }
 
-    /** Joins multi-line Chinese/Latin text cleanly without introducing awkward spaces between Chinese characters. */
+    /** Joins multi-line Chinese/Latin fragments cleanly and adds spacing between adjacent Latin words or CJK-English boundaries. */
     private fun mergeLinesSmartly(lines: List<String>): String {
         val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return ""
@@ -311,15 +299,11 @@ class OcrResultActivity : AppCompatActivity() {
             val curr = cleaned[i]
             val lastCh = prev.last()
             val firstCh = curr.first()
-            val needSpace = isAsciiAlphaNum(lastCh) && isAsciiAlphaNum(firstCh)
+            val needSpace = PaddleOcrEngine.isAsciiAlphaNum(lastCh) && PaddleOcrEngine.isAsciiAlphaNum(firstCh)
             if (needSpace) sb.append(' ')
             sb.append(curr)
         }
         return sb.toString()
-    }
-
-    private fun isAsciiAlphaNum(ch: Char): Boolean {
-        return (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9')
     }
 
     private fun setBusy(busy: Boolean, label: String = "PP-OCRv4 离线") {

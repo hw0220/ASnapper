@@ -47,7 +47,7 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Theme.ASnapper.Fullscreen"
-            android:windowSoftInputMode="adjustResize|stateHidden" />
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
 
         <activity
             android:name=".ui.HistoryPickerActivity"

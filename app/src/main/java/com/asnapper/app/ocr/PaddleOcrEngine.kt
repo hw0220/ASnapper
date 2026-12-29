@@ -10,6 +10,8 @@ import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.icu.text.BreakIterator
+import android.icu.util.ULocale
 import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.abs
@@ -25,9 +27,9 @@ import kotlin.math.roundToInt
  * Uses bundled PP-OCRv4 mobile detection (`ch_PP-OCRv4_det_infer.onnx`), recognition
  * (`ch_PP-OCRv4_rec_infer.onnx`), and 6,623-character Chinese/Latin dictionary (`ppocr_keys_v1.txt`).
  *
- * Designed specifically for manual tap-to-extract and drag-box region extraction:
- * never runs slow full-image OCR automatically, keeping latency ~60-150ms while preserving
- * full pixel resolution of user-selected regions for high Chinese accuracy.
+ * Designed specifically for manual tap-to-extract (single English word / single Chinese word)
+ * and drag-box region extraction: never runs full-image OCR automatically, keeping latency
+ * ~60-150ms while preserving full pixel resolution for high Chinese accuracy.
  */
 class PaddleOcrEngine private constructor(context: Context) {
 
@@ -35,6 +37,19 @@ class PaddleOcrEngine private constructor(context: Context) {
         val regionBmp: RectF,
         val text: String,
         val lineCount: Int
+    )
+
+    private data class RecognizedChar(
+        val ch: Char,
+        val leftX: Float,
+        val rightX: Float,
+        val centerX: Float
+    )
+
+    private data class RecDetail(
+        val text: String,
+        val score: Float,
+        val chars: List<RecognizedChar>
     )
 
     private val appContext = context.applicationContext
@@ -168,12 +183,12 @@ class PaddleOcrEngine private constructor(context: Context) {
             for (lineBoxes in lines) {
                 val parts = ArrayList<String>(lineBoxes.size)
                 for (box in lineBoxes) {
-                    val (txt, score) = recognizeBox(crop, box)
-                    if (txt.isNotEmpty() && (score >= MIN_REC_SCORE || effectiveBoxes.size == 1)) {
-                        parts.add(txt)
+                    val rec = recognizeBoxDetailed(crop, box)
+                    if (rec.text.isNotEmpty() && (rec.score >= MIN_REC_SCORE || effectiveBoxes.size == 1)) {
+                        parts.add(rec.text)
                     }
                 }
-                val mergedLine = joinSameLineFragments(parts)
+                val mergedLine = formatCjkLatinSpacing(joinSameLineFragments(parts))
                 if (mergedLine.isNotEmpty()) {
                     recognizedLines.add(mergedLine)
                 }
@@ -190,9 +205,9 @@ class PaddleOcrEngine private constructor(context: Context) {
     }
 
     /**
-     * Manual tap-to-extract: runs fast local detection ONLY in a narrow horizontal band
-     * around [tapBmp] (never full-image OCR), snaps to the tapped visual text line,
-     * and extracts its text with PP-OCRv4.
+     * Manual tap-to-extract (word-level): runs fast local detection ONLY in a narrow band
+     * around [tapBmp] (never full-image OCR), decodes per-character X bounds inside the tapped
+     * box, and selects ONLY 1 English word or 1 Chinese word (词语) with a tight bounding box.
      */
     fun detectAndExtractAtPoint(
         fullBitmap: Bitmap,
@@ -234,7 +249,7 @@ class PaddleOcrEngine private constructor(context: Context) {
             return null
         }
 
-        // Find the box containing the tap point, or the closest box within maxSnapDistBmp
+        // Pick ONLY the single detection box hit by (or closest to) the tap point — do NOT merge whole line
         var bestBox: RectF? = null
         var bestDist = Float.MAX_VALUE
         for (box in fullBoxes) {
@@ -250,78 +265,65 @@ class PaddleOcrEngine private constructor(context: Context) {
             return null
         }
 
-        // Merge horizontally adjacent boxes belonging to the exact same text line
-        val sameRow = fullBoxes.filter { other ->
-            val overlapY = min(anchor.bottom, other.bottom) - max(anchor.top, other.top)
-            val minH = min(anchor.height(), other.height()).coerceAtLeast(1f)
-            overlapY >= minH * 0.45f
-        }.sortedBy { it.left }
+        val boxInBand = RectF(
+            (anchor.left - bandLeft).coerceIn(0f, band.width.toFloat()),
+            (anchor.top - bandTop).coerceIn(0f, band.height.toFloat()),
+            (anchor.right - bandLeft).coerceIn(0f, band.width.toFloat()),
+            (anchor.bottom - bandTop).coerceIn(0f, band.height.toFloat())
+        )
 
-        val anchorIdx = sameRow.indexOf(anchor).coerceAtLeast(0)
-        val maxGap = max(anchor.height() * 3.8f, bw * 0.14f)
-        val lineGroup = mutableListOf(sameRow[anchorIdx])
-        // Expand left along the same line
-        for (i in anchorIdx - 1 downTo 0) {
-            val cand = sameRow[i]
-            val first = lineGroup.first()
-            if (first.left - cand.right <= maxGap) {
-                lineGroup.add(0, cand)
-            } else {
-                break
-            }
-        }
-        // Expand right along the same line
-        for (i in anchorIdx + 1 until sameRow.size) {
-            val cand = sameRow[i]
-            val last = lineGroup.last()
-            if (cand.left - last.right <= maxGap) {
-                lineGroup.add(cand)
-            } else {
-                break
-            }
+        val rec = try {
+            recognizeBoxDetailed(band, boxInBand)
+        } finally {
+            band.recycle()
         }
 
-        val mergedRect = RectF(lineGroup.first())
-        for (i in 1 until lineGroup.size) {
-            mergedRect.union(lineGroup[i])
+        if (rec.text.isEmpty() || rec.chars.isEmpty() || rec.score < MIN_REC_SCORE) {
+            return null
         }
-        // Slight visual breathing room around the snapped line box
-        val visualPadX = (mergedRect.height() * 0.14f).coerceIn(4f, 12f)
-        val visualPadY = (mergedRect.height() * 0.10f).coerceIn(3f, 8f)
-        val snappedRegion = clampRectToBitmap(
+
+        // Find the character whose X span is closest to the user's tap X in band coordinates
+        val tapXInBand = tapBmp.x - bandLeft
+        var hitIdx = 0
+        var minDx = Float.MAX_VALUE
+        for (i in rec.chars.indices) {
+            val c = rec.chars[i]
+            val dx = when {
+                tapXInBand < c.leftX -> c.leftX - tapXInBand
+                tapXInBand > c.rightX -> tapXInBand - c.rightX
+                else -> abs(tapXInBand - c.centerX) * 0.1f
+            }
+            if (dx < minDx) {
+                minDx = dx
+                hitIdx = i
+            }
+        }
+
+        val range = segmentSingleWordAt(rec.text, hitIdx)
+        val startIdx = range.first.coerceIn(0, rec.chars.lastIndex)
+        val endIdx = range.last.coerceIn(startIdx, rec.chars.lastIndex)
+        val wordText = formatCjkLatinSpacing(rec.text.substring(startIdx, endIdx + 1).trim())
+        if (wordText.isEmpty()) return null
+
+        val wordLeftFull = rec.chars[startIdx].leftX + bandLeft
+        val wordRightFull = rec.chars[endIdx].rightX + bandLeft
+        val visualPadX = (anchor.height() * 0.12f).coerceIn(3f, 8f)
+        val visualPadY = (anchor.height() * 0.08f).coerceIn(2f, 6f)
+        val wordRegion = clampRectToBitmap(
             RectF(
-                mergedRect.left - visualPadX,
-                mergedRect.top - visualPadY,
-                mergedRect.right + visualPadX,
-                mergedRect.bottom + visualPadY
+                wordLeftFull - visualPadX,
+                anchor.top - visualPadY,
+                wordRightFull + visualPadX,
+                anchor.bottom + visualPadY
             ),
             bw,
             bh
         )
 
-        val parts = ArrayList<String>(lineGroup.size)
-        try {
-            for (box in lineGroup) {
-                val boxInBand = RectF(
-                    (box.left - bandLeft).coerceIn(0f, band.width.toFloat()),
-                    (box.top - bandTop).coerceIn(0f, band.height.toFloat()),
-                    (box.right - bandLeft).coerceIn(0f, band.width.toFloat()),
-                    (box.bottom - bandTop).coerceIn(0f, band.height.toFloat())
-                )
-                val (txt, score) = recognizeBox(band, boxInBand)
-                if (txt.isNotEmpty() && score >= MIN_REC_SCORE) {
-                    parts.add(txt)
-                }
-            }
-        } finally {
-            band.recycle()
-        }
-
-        val lineText = joinSameLineFragments(parts)
         return OcrExtractResult(
-            regionBmp = snappedRegion,
-            text = lineText,
-            lineCount = if (lineText.isNotEmpty()) 1 else 0
+            regionBmp = wordRegion,
+            text = wordText,
+            lineCount = 1
         )
     }
 
@@ -491,8 +493,8 @@ class PaddleOcrEngine private constructor(context: Context) {
 
     // ==================== PP-OCRv4 Recognition (SVTR + CTC) ====================
 
-    private fun recognizeBox(bitmap: Bitmap, box: RectF): Pair<String, Float> {
-        val session = recSession ?: return "" to 0f
+    private fun recognizeBoxDetailed(bitmap: Bitmap, box: RectF): RecDetail {
+        val session = recSession ?: return RecDetail("", 0f, emptyList())
         val padX = (box.height() * 0.10f).coerceIn(2f, 10f)
         val padY = (box.height() * 0.05f).coerceIn(1f, 6f)
         val l = (box.left - padX).toInt().coerceIn(0, bitmap.width - 1)
@@ -501,7 +503,7 @@ class PaddleOcrEngine private constructor(context: Context) {
         val b = (box.bottom + padY).roundToInt().coerceIn(t + 1, bitmap.height)
         val cw = r - l
         val ch = b - t
-        if (cw < 2 || ch < 2) return "" to 0f
+        if (cw < 2 || ch < 2) return RecDetail("", 0f, emptyList())
 
         val crop = Bitmap.createBitmap(bitmap, l, t, cw, ch)
         val ratio = cw.toFloat() / ch.toFloat()
@@ -550,15 +552,16 @@ class PaddleOcrEngine private constructor(context: Context) {
             }
         }
 
-        if (outShape.size < 3) return "" to 0f
+        if (outShape.size < 3) return RecDetail("", 0f, emptyList())
         val steps = outShape[1].toInt()
         val numClasses = outShape[2].toInt()
-        if (steps <= 0 || numClasses <= 0 || outFloats.size < steps * numClasses) return "" to 0f
+        if (steps <= 0 || numClasses <= 0 || outFloats.size < steps * numClasses) {
+            return RecDetail("", 0f, emptyList())
+        }
 
-        val sb = StringBuilder()
+        data class RawToken(val ch: Char, val startStep: Int, var endStep: Int, val prob: Float)
+        val rawTokens = ArrayList<RawToken>(32)
         var prevIdx = -1
-        var scoreSum = 0f
-        var charCount = 0
 
         for (tStep in 0 until steps) {
             val base = tStep * numClasses
@@ -571,18 +574,163 @@ class PaddleOcrEngine private constructor(context: Context) {
                     bestIdx = c
                 }
             }
-            if (bestIdx != 0 && bestIdx != prevIdx) {
-                if (bestIdx < vocab.size) {
-                    sb.append(vocab[bestIdx])
-                    scoreSum += bestProb
-                    charCount++
+            if (bestIdx != 0) {
+                if (bestIdx == prevIdx && rawTokens.isNotEmpty()) {
+                    rawTokens[rawTokens.lastIndex].endStep = tStep
+                } else if (bestIdx < vocab.size) {
+                    val tokenStr = vocab[bestIdx]
+                    if (tokenStr.isNotEmpty()) {
+                        rawTokens.add(RawToken(tokenStr[0], tStep, tStep, bestProb))
+                    }
                 }
             }
             prevIdx = bestIdx
         }
 
-        val avgScore = if (charCount > 0) scoreSum / charCount else 0f
-        return sb.toString().trim() to avgScore
+        // Trim leading/trailing whitespace tokens while keeping char index alignment 1:1 with text
+        var firstNonWs = 0
+        while (firstNonWs < rawTokens.size && rawTokens[firstNonWs].ch.isWhitespace()) firstNonWs++
+        var lastNonWs = rawTokens.lastIndex
+        while (lastNonWs >= firstNonWs && rawTokens[lastNonWs].ch.isWhitespace()) lastNonWs--
+        if (firstNonWs > lastNonWs) return RecDetail("", 0f, emptyList())
+
+        val trimmedTokens = rawTokens.subList(firstNonWs, lastNonWs + 1)
+        val centers = FloatArray(trimmedTokens.size)
+        val stepToResizedX = imgW.toFloat() / steps.toFloat()
+        val sb = StringBuilder(trimmedTokens.size)
+        var scoreSum = 0f
+
+        for (i in trimmedTokens.indices) {
+            val tk = trimmedTokens[i]
+            sb.append(tk.ch)
+            scoreSum += tk.prob
+            val midStep = (tk.startStep + tk.endStep + 1) * 0.5f
+            val xResized = midStep * stepToResizedX
+            val frac = (xResized / resizedW.toFloat()).coerceIn(0f, 1f)
+            centers[i] = l + frac * cw
+        }
+
+        val chHeight = box.height().coerceAtLeast(8f)
+        val chars = ArrayList<RecognizedChar>(trimmedTokens.size)
+        for (i in trimmedTokens.indices) {
+            val chChar = trimmedTokens[i].ch
+            val cx = centers[i]
+            val halfW = if (isCjkChar(chChar)) chHeight * 0.50f else chHeight * 0.30f
+            val leftX = if (i > 0) {
+                max(cx - halfW, (centers[i - 1] + cx) * 0.5f)
+            } else {
+                max(l.toFloat(), cx - halfW)
+            }
+            val rightX = if (i + 1 < trimmedTokens.size) {
+                min(cx + halfW, (cx + centers[i + 1]) * 0.5f)
+            } else {
+                min(r.toFloat(), cx + halfW)
+            }
+            chars.add(
+                RecognizedChar(
+                    ch = chChar,
+                    leftX = leftX,
+                    rightX = max(rightX, leftX + 2f),
+                    centerX = cx
+                )
+            )
+        }
+
+        val avgScore = scoreSum / trimmedTokens.size
+        return RecDetail(sb.toString(), avgScore, chars)
+    }
+
+    /**
+     * Segments ONLY 1 English word or 1 Chinese word (词语) around [hitIdx]:
+     * - English/ASCII word: expands across contiguous letters/digits (plus internal `'`, `-`, `_`, `.`).
+     * - Chinese run: isolates the contiguous CJK substring and segments with Android ICU Simplified Chinese word BreakIterator.
+     */
+    private fun segmentSingleWordAt(text: String, hitIdx: Int): IntRange {
+        if (text.isEmpty()) return 0..0
+        var idx = hitIdx.coerceIn(0, text.lastIndex)
+
+        // If user tapped on whitespace between words, snap to nearest non-whitespace char
+        if (text[idx].isWhitespace()) {
+            var left = idx - 1
+            var right = idx + 1
+            while (left >= 0 || right < text.length) {
+                if (left >= 0 && !text[left].isWhitespace()) {
+                    idx = left
+                    break
+                }
+                if (right < text.length && !text[right].isWhitespace()) {
+                    idx = right
+                    break
+                }
+                left--
+                right++
+            }
+        }
+
+        val ch = text[idx]
+        // 1. English word / alphanumeric token -> 1 single English word
+        if (isEnglishWordCore(ch)) {
+            var start = idx
+            while (start > 0) {
+                val prev = text[start - 1]
+                if (isEnglishWordCore(prev)) {
+                    start--
+                } else if (isEnglishWordJoiner(prev) && start >= 2 && isEnglishWordCore(text[start - 2])) {
+                    start -= 2
+                } else {
+                    break
+                }
+            }
+            var end = idx
+            while (end + 1 < text.length) {
+                val next = text[end + 1]
+                if (isEnglishWordCore(next)) {
+                    end++
+                } else if (isEnglishWordJoiner(next) && end + 2 < text.length && isEnglishWordCore(text[end + 2])) {
+                    end += 2
+                } else {
+                    break
+                }
+            }
+            return start..end
+        }
+
+        // 2. Chinese character -> 1 single Chinese word (词语) via Android ICU Chinese dictionary BreakIterator
+        if (isCjkChar(ch)) {
+            var cjkStart = idx
+            while (cjkStart > 0 && isCjkChar(text[cjkStart - 1])) cjkStart--
+            var cjkEnd = idx
+            while (cjkEnd + 1 < text.length && isCjkChar(text[cjkEnd + 1])) cjkEnd++
+
+            val sub = text.substring(cjkStart, cjkEnd + 1)
+            val localIdx = idx - cjkStart
+            try {
+                val bi = BreakIterator.getWordInstance(ULocale.SIMPLIFIED_CHINESE)
+                bi.setText(sub)
+                var bStart = bi.first()
+                var bEnd = bi.next()
+                while (bEnd != BreakIterator.DONE) {
+                    if (localIdx in bStart until bEnd) {
+                        return (cjkStart + bStart)..(cjkStart + bEnd - 1)
+                    }
+                    bStart = bEnd
+                    bEnd = bi.next()
+                }
+            } catch (_: Throwable) {
+                // Fallback to single char if ICU unavailable
+            }
+            return idx..idx
+        }
+
+        return idx..idx
+    }
+
+    private fun isEnglishWordCore(ch: Char): Boolean {
+        return (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9')
+    }
+
+    private fun isEnglishWordJoiner(ch: Char): Boolean {
+        return ch == '\'' || ch == '-' || ch == '_' || ch == '.'
     }
 
     // ==================== Layout Sorting & Text Joining Helpers ====================
@@ -627,10 +775,6 @@ class PaddleOcrEngine private constructor(context: Context) {
             sb.append(curr)
         }
         return sb.toString().trim()
-    }
-
-    private fun isAsciiAlphaNum(ch: Char): Boolean {
-        return (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9')
     }
 
     private fun padWithEdgeColor(src: Bitmap, padPx: Int): Bitmap {
@@ -717,6 +861,67 @@ class PaddleOcrEngine private constructor(context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: PaddleOcrEngine(context).also { instance = it }
             }
+        }
+
+        fun isCjkChar(ch: Char): Boolean {
+            val code = ch.code
+            return (code in 0x4E00..0x9FFF) ||
+                (code in 0x3400..0x4DBF) ||
+                (code in 0xF900..0xFAFF)
+        }
+
+        fun isAsciiLetter(ch: Char): Boolean {
+            return (ch in 'a'..'z') || (ch in 'A'..'Z')
+        }
+
+        fun isAsciiAlphaNum(ch: Char): Boolean {
+            return isAsciiLetter(ch) || (ch in '0'..'9')
+        }
+
+        /**
+         * Inserts a clean single ASCII space between adjacent Chinese (CJK) and English text,
+         * preserving line breaks and avoiding duplicate spaces or breaking pure Chinese+digit counts (e.g. "2026年").
+         */
+        fun formatCjkLatinSpacing(text: String): String {
+            if (text.length < 2) return text
+            val sb = StringBuilder(text.length + 8)
+            for (i in text.indices) {
+                val curr = text[i]
+                if (i > 0) {
+                    val prev = text[i - 1]
+                    if (prev != '\n' && curr != '\n' && !prev.isWhitespace() && !curr.isWhitespace()) {
+                        val cjkToEng = isCjkChar(prev) && (
+                            isAsciiLetter(curr) || (curr.isDigit() && forwardTokenHasAsciiLetter(text, i))
+                            )
+                        val engToCjk = isCjkChar(curr) && (
+                            isAsciiLetter(prev) || (prev.isDigit() && backwardTokenHasAsciiLetter(text, i - 1))
+                            )
+                        if (cjkToEng || engToCjk) {
+                            sb.append(' ')
+                        }
+                    }
+                }
+                sb.append(curr)
+            }
+            return sb.toString()
+        }
+
+        private fun backwardTokenHasAsciiLetter(s: String, endIdx: Int): Boolean {
+            var j = endIdx
+            while (j >= 0 && (isAsciiAlphaNum(s[j]) || s[j] == '-' || s[j] == '_' || s[j] == '.')) {
+                if (isAsciiLetter(s[j])) return true
+                j--
+            }
+            return false
+        }
+
+        private fun forwardTokenHasAsciiLetter(s: String, startIdx: Int): Boolean {
+            var j = startIdx
+            while (j < s.length && (isAsciiAlphaNum(s[j]) || s[j] == '-' || s[j] == '_' || s[j] == '.')) {
+                if (isAsciiLetter(s[j])) return true
+                j++
+            }
+            return false
         }
     }
 }

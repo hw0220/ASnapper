@@ -118,11 +118,11 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:paddingVertical="4dp"
-            android:text="轻点文字自动贴合提取，或按住拖动自由框选（双指可缩放）"
+            android:text="轻点提取单个词语/单词，按住拖动框选多行（双指可缩放）"
             android:textColor="#94A3B8"
             android:textSize="12.5sp" />
 
-        <!-- Expanded editable extraction result section -->
+        <!-- Expanded extraction result section (no soft keyboard) -->
         <LinearLayout
             android:id="@+id/resultSection"
             android:layout_width="match_parent"
@@ -169,15 +169,14 @@
                     android:textSize="11.5sp" />
             </LinearLayout>
 
-            <EditText
+            <TextView
                 android:id="@+id/etRecognized"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_ocr_result_field"
                 android:gravity="top|start"
-                android:hint="提取的文字将显示在这里，支持自由编辑..."
-                android:inputType="textMultiLine"
+                android:hint="提取的文字将显示在这里..."
                 android:lineSpacingExtra="3dp"
                 android:maxHeight="156dp"
                 android:minHeight="76dp"
