@@ -39,14 +39,14 @@ class PaddleOcrEngine private constructor(context: Context) {
         val lineCount: Int
     )
 
-    private data class RecognizedChar(
+    data class RecognizedChar(
         val ch: Char,
         val leftX: Float,
         val rightX: Float,
         val centerX: Float
     )
 
-    private data class RecDetail(
+    data class RecDetail(
         val text: String,
         val score: Float,
         val chars: List<RecognizedChar>
@@ -124,6 +124,116 @@ class PaddleOcrEngine private constructor(context: Context) {
         } catch (_: Throwable) {
             -1L
         }
+    }
+
+    /**
+     * Detects all selectable text regions across [fullBitmap] using overlapping high-res vertical
+     * tiles for tall phone screenshots so small Chinese characters remain crisp and accurately localized.
+     * Returned boxes are deduplicated and ordered in natural reading order.
+     */
+    fun detectAllTextBoxes(fullBitmap: Bitmap): List<RectF> {
+        ensureInitialized()
+        val bw = fullBitmap.width
+        val bh = fullBitmap.height
+        if (bw < 8 || bh < 8) return emptyList()
+
+        val rawBoxes = mutableListOf<RectF>()
+        val useTiling = bh > bw * 1.45f && bh > 1280
+        if (!useTiling) {
+            val padPx = 20
+            val padded = padWithEdgeColor(fullBitmap, padPx)
+            val boxes = try {
+                detectTextBoxes(padded, maxSideLimit = DET_TILE_MAX_SIDE)
+            } finally {
+                padded.recycle()
+            }
+            for (b in boxes) {
+                val r = RectF(
+                    (b.left - padPx).coerceIn(0f, bw.toFloat()),
+                    (b.top - padPx).coerceIn(0f, bh.toFloat()),
+                    (b.right - padPx).coerceIn(0f, bw.toFloat()),
+                    (b.bottom - padPx).coerceIn(0f, bh.toFloat())
+                )
+                if (r.width() >= 6f && r.height() >= 6f) rawBoxes.add(r)
+            }
+        } else {
+            val tileH = max((bw * 1.25f).roundToInt(), 1100).coerceAtMost(bh)
+            val overlap = 150
+            val stride = (tileH - overlap).coerceAtLeast(320)
+            var top = 0
+            while (top < bh) {
+                val bottom = min(bh, top + tileH)
+                val actualTop = if (bottom == bh && bottom - top < tileH / 2 && top > 0) {
+                    max(0, bh - tileH)
+                } else {
+                    top
+                }
+                val sliceH = bottom - actualTop
+                val slice = Bitmap.createBitmap(fullBitmap, 0, actualTop, bw, sliceH)
+                val padPx = 20
+                val padded = padWithEdgeColor(slice, padPx)
+                slice.recycle()
+                val sliceBoxes = try {
+                    detectTextBoxes(padded, maxSideLimit = DET_TILE_MAX_SIDE)
+                } finally {
+                    padded.recycle()
+                }
+                for (b in sliceBoxes) {
+                    val r = RectF(
+                        (b.left - padPx).coerceIn(0f, bw.toFloat()),
+                        (b.top - padPx + actualTop).coerceIn(0f, bh.toFloat()),
+                        (b.right - padPx).coerceIn(0f, bw.toFloat()),
+                        (b.bottom - padPx + actualTop).coerceIn(0f, bh.toFloat())
+                    )
+                    // Drop boxes clipped right at an internal tile cut (the overlapping neighbor tile captures them whole)
+                    val clippedTop = actualTop > 0 && (r.top - actualTop) <= 4f
+                    val clippedBottom = bottom < bh && (bottom - r.bottom) <= 4f
+                    if (!clippedTop && !clippedBottom && r.width() >= 6f && r.height() >= 6f) {
+                        rawBoxes.add(r)
+                    }
+                }
+                if (bottom >= bh) break
+                top += stride
+            }
+        }
+
+        val deduped = deduplicateBoxes(rawBoxes)
+        return clusterIntoReadingLines(deduped).flatten()
+    }
+
+    /** Recognizes a single detected text box on [fullBitmap] with per-character X bounds. */
+    fun recognizeBoxInBitmap(fullBitmap: Bitmap, box: RectF): RecDetail {
+        ensureInitialized()
+        return recognizeBoxDetailed(fullBitmap, box)
+    }
+
+    private fun deduplicateBoxes(boxes: List<RectF>): List<RectF> {
+        if (boxes.size <= 1) return boxes
+        val sorted = boxes.sortedByDescending { it.width() * it.height() }
+        val kept = mutableListOf<RectF>()
+        for (cand in sorted) {
+            var duplicate = false
+            val candArea = (cand.width() * cand.height()).coerceAtLeast(1f)
+            for (existing in kept) {
+                val ix1 = max(cand.left, existing.left)
+                val iy1 = max(cand.top, existing.top)
+                val ix2 = min(cand.right, existing.right)
+                val iy2 = min(cand.bottom, existing.bottom)
+                val iw = (ix2 - ix1).coerceAtLeast(0f)
+                val ih = (iy2 - iy1).coerceAtLeast(0f)
+                val inter = iw * ih
+                if (inter > 0f) {
+                    val existArea = (existing.width() * existing.height()).coerceAtLeast(1f)
+                    val minArea = min(candArea, existArea)
+                    if (inter / minArea >= 0.48f) {
+                        duplicate = true
+                        break
+                    }
+                }
+            }
+            if (!duplicate) kept.add(cand)
+        }
+        return kept
     }
 
     /**
@@ -329,7 +439,7 @@ class PaddleOcrEngine private constructor(context: Context) {
 
     // ==================== PP-OCRv4 Detection (DBNet) ====================
 
-    private fun detectTextBoxes(bitmap: Bitmap): List<RectF> {
+    private fun detectTextBoxes(bitmap: Bitmap, maxSideLimit: Int = DET_MAX_SIDE): List<RectF> {
         val session = detSession ?: return emptyList()
         val srcW = bitmap.width
         val srcH = bitmap.height
@@ -338,7 +448,7 @@ class PaddleOcrEngine private constructor(context: Context) {
         val maxSide = max(srcW, srcH)
         val minSide = min(srcW, srcH)
         val scale = when {
-            maxSide > DET_MAX_SIDE -> DET_MAX_SIDE.toFloat() / maxSide
+            maxSide > maxSideLimit -> maxSideLimit.toFloat() / maxSide
             minSide < 96 && maxSide < 640 -> min(2.0f, 640f / maxSide)
             else -> 1.0f
         }
@@ -645,7 +755,7 @@ class PaddleOcrEngine private constructor(context: Context) {
      * - English/ASCII word: expands across contiguous letters/digits (plus internal `'`, `-`, `_`, `.`).
      * - Chinese run: isolates the contiguous CJK substring and segments with Android ICU Simplified Chinese word BreakIterator.
      */
-    private fun segmentSingleWordAt(text: String, hitIdx: Int): IntRange {
+    fun segmentSingleWordAt(text: String, hitIdx: Int): IntRange {
         if (text.isEmpty()) return 0..0
         var idx = hitIdx.coerceIn(0, text.lastIndex)
 
@@ -845,6 +955,7 @@ class PaddleOcrEngine private constructor(context: Context) {
         private const val FILE_KEYS = "ppocr_keys_v1.txt"
 
         private const val DET_MAX_SIDE = 960
+        private const val DET_TILE_MAX_SIDE = 1088
         private const val DET_THRESH = 0.30f
         private const val DET_BOX_THRESH = 0.52f
         private const val DET_UNCLIP_RATIO = 1.60f
@@ -852,7 +963,7 @@ class PaddleOcrEngine private constructor(context: Context) {
         private const val REC_HEIGHT = 48
         private const val REC_MIN_WIDTH = 320
         private const val REC_MAX_WIDTH = 2048
-        private const val MIN_REC_SCORE = 0.35f
+        const val MIN_REC_SCORE = 0.35f
 
         @Volatile
         private var instance: PaddleOcrEngine? = null

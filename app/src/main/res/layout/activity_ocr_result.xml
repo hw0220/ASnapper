@@ -1,294 +1,151 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/ocrRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000"
-    android:orientation="vertical">
+    android:background="#000000">
 
-    <!-- Top minimal action bar (#0B0D12) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="52dp"
-        android:background="#0B0D12"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp">
-
-        <FrameLayout
-            android:id="@+id/btnClose"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:contentDescription="关闭">
-
-            <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_gravity="center"
-                android:src="@drawable/ic_menu_close"
-                app:tint="#E2E8F0" />
-        </FrameLayout>
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:background="@drawable/bg_ocr_pill_badge"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
-
-            <ProgressBar
-                android:id="@+id/progressBar"
-                android:layout_width="13dp"
-                android:layout_height="13dp"
-                android:layout_marginEnd="6dp"
-                android:indeterminateTint="#38BDF8"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/tvEngineBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="PP-OCRv4 离线"
-                android:textColor="#BAE6FD"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <FrameLayout
-            android:id="@+id/btnTopClear"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:alpha="0.38"
-            android:contentDescription="清空选区">
-
-            <ImageView
-                android:layout_width="19dp"
-                android:layout_height="19dp"
-                android:layout_gravity="center"
-                android:src="@drawable/ic_action_delete"
-                app:tint="#E2E8F0" />
-        </FrameLayout>
-    </LinearLayout>
-
-    <!-- Full-screen interactive tap/drag OCR canvas -->
+    <!-- Full-screen Live-Text canvas: blurred background + sharp text cutouts + blue teardrop handles -->
     <com.asnapper.app.ocr.OcrSelectionCanvasView
         android:id="@+id/ocrCanvasView"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="match_parent"
         android:background="#000000" />
 
-    <!-- Bottom dark result sheet (#141820) -->
+    <!-- Subtle floating loading pill at top-center while initial detection runs -->
     <LinearLayout
-        android:id="@+id/resultSheet"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@drawable/bg_ocr_sheet"
-        android:elevation="12dp"
-        android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="14dp">
+        android:id="@+id/statusPill"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_ocr_floating_pill"
+        android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp">
 
-        <!-- Subtle top grabber bar -->
-        <View
-            android:layout_width="34dp"
-            android:layout_height="3.5dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="8dp"
-            android:background="#33FFFFFF" />
+        <ProgressBar
+            android:id="@+id/progressBar"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:layout_marginEnd="8dp"
+            android:indeterminateTint="#1677FF" />
 
-        <!-- Compact idle hint before any selection -->
         <TextView
-            android:id="@+id/tvHint"
-            android:layout_width="match_parent"
+            android:id="@+id/tvStatus"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:paddingVertical="4dp"
-            android:text="轻点提取单个词语/单词，按住拖动框选多行（双指可缩放）"
-            android:textColor="#94A3B8"
-            android:textSize="12.5sp" />
-
-        <!-- Expanded extraction result section (no soft keyboard) -->
-        <LinearLayout
-            android:id="@+id/resultSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="提取结果"
-                    android:textColor="#F1F5F9"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvCountBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:textColor="#7DD3FC"
-                    android:textSize="11.5sp" />
-
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <TextView
-                    android:id="@+id/btnToggleMerge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="26dp"
-                    android:background="@drawable/bg_ocr_pill_badge"
-                    android:gravity="center"
-                    android:paddingHorizontal="10dp"
-                    android:text="合并换行：关"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/etRecognized"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_ocr_result_field"
-                android:gravity="top|start"
-                android:hint="提取的文字将显示在这里..."
-                android:lineSpacingExtra="3dp"
-                android:maxHeight="156dp"
-                android:minHeight="76dp"
-                android:padding="11dp"
-                android:scrollbars="vertical"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B"
-                android:textIsSelectable="true"
-                android:textSize="14sp" />
-        </LinearLayout>
-
-        <!-- Bottom action row: Clear | Append Switch | Share | Primary Copy CTA -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <FrameLayout
-                android:id="@+id/btnClear"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:alpha="0.42"
-                android:background="@drawable/bg_ocr_icon_btn"
-                android:contentDescription="清空">
-
-                <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_action_delete"
-                    app:tint="#E2E8F0" />
-            </FrameLayout>
-
-            <LinearLayout
-                android:id="@+id/appendToggleRow"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="6dp">
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchAppend"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp" />
-
-                <TextView
-                    android:id="@+id/tvAppendLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:text="追加"
-                    android:textColor="#CBD5E1"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <FrameLayout
-                android:id="@+id/btnShareText"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:alpha="0.42"
-                android:background="@drawable/bg_ocr_icon_btn"
-                android:contentDescription="分享">
-
-                <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_menu_share"
-                    app:tint="#38BDF8" />
-            </FrameLayout>
-
-            <LinearLayout
-                android:id="@+id/btnCopyAll"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="10dp"
-                android:alpha="0.45"
-                android:background="@drawable/bg_wecom_cta"
-                android:contentDescription="复制"
-                android:gravity="center"
-                android:minWidth="88dp"
-                android:orientation="horizontal"
-                android:paddingHorizontal="18dp">
-
-                <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_menu_copy"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="复制"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
+            android:maxLines="1"
+            android:text="正在识别文字..."
+            android:textColor="#111827"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-</LinearLayout>
+    <!-- Floating circular white close button at top-right (matching reference screenshot) -->
+    <FrameLayout
+        android:id="@+id/btnClose"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="14dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_ocr_close_circle"
+        android:contentDescription="关闭"
+        android:elevation="8dp">
+
+        <ImageView
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_menu_close"
+            app:tint="#111827" />
+    </FrameLayout>
+
+    <!-- Floating white capsule action bar positioned near the active text selection -->
+    <LinearLayout
+        android:id="@+id/floatingActionBar"
+        android:layout_width="wrap_content"
+        android:layout_height="46dp"
+        android:layout_gravity="top|start"
+        android:background="@drawable/bg_ocr_floating_pill"
+        android:elevation="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/btnCopy"
+            android:layout_width="44dp"
+            android:layout_height="42dp"
+            android:contentDescription="复制">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_menu_copy"
+                app:tint="#111827" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnSelectAll"
+            android:layout_width="44dp"
+            android:layout_height="42dp"
+            android:contentDescription="全选">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_ocr_select_all"
+                app:tint="#111827" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnTranslate"
+            android:layout_width="44dp"
+            android:layout_height="42dp"
+            android:contentDescription="翻译">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_ocr_translate"
+                app:tint="#111827" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnSearch"
+            android:layout_width="44dp"
+            android:layout_height="42dp"
+            android:contentDescription="搜索">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_ocr_search"
+                app:tint="#111827" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnShare"
+            android:layout_width="44dp"
+            android:layout_height="42dp"
+            android:contentDescription="分享">
+
+            <ImageView
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_menu_share"
+                app:tint="#111827" />
+        </FrameLayout>
+    </LinearLayout>
+
+</FrameLayout>
