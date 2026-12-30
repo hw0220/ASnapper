@@ -175,6 +175,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
         super.onResume()
         app.historyRepo.addChangeListener(historyListener)
         refreshPermissionUi()
+        refreshOcrDefaultAppsUi()
         refreshHistory()
         app.syncOverlayServices()
     }
@@ -453,6 +454,7 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
 
         setupTwoFingerGestureSettings()
         setupShareWatermarkSettings()
+        setupOcrDefaultAppsSettings()
 
         binding.switchAreaCrop.isChecked = prefs.areaCropEnabled
         binding.switchAreaCrop.setOnCheckedChangeListener { _, checked ->
@@ -493,6 +495,359 @@ class MainActivity : AppCompatActivity(), LSPosedServiceManager.ServiceStateList
             refreshDelayButtons()
         }
         refreshDelayButtons()
+    }
+
+    private data class AppChoiceItem(
+        val packageName: String,
+        val activityName: String,
+        val action: String,
+        val label: String,
+        val subtitle: String,
+        val icon: android.graphics.drawable.Drawable?
+    )
+
+    private fun setupOcrDefaultAppsSettings() {
+        val openTranslatePicker = View.OnClickListener { showTranslatorAppPicker() }
+        val openBrowserPicker = View.OnClickListener { showBrowserAppPicker() }
+
+        binding.rowOcrTranslateApp.setOnClickListener(openTranslatePicker)
+        binding.btnPickOcrTranslate.setOnClickListener(openTranslatePicker)
+        binding.rowOcrBrowserApp.setOnClickListener(openBrowserPicker)
+        binding.btnPickOcrBrowser.setOnClickListener(openBrowserPicker)
+
+        refreshOcrDefaultAppsUi()
+    }
+
+    private fun refreshOcrDefaultAppsUi() {
+        val prefs = app.prefs
+        val tPkg = prefs.ocrTranslatePackage
+        val bPkg = prefs.ocrBrowserPackage
+
+        val tLabel = if (tPkg.isNotEmpty() && isPackageInstalled(tPkg)) {
+            prefs.ocrTranslateLabel.ifEmpty { resolveAppLabel(tPkg) }
+        } else {
+            ""
+        }
+        val bLabel = if (bPkg.isNotEmpty() && isPackageInstalled(bPkg)) {
+            prefs.ocrBrowserLabel.ifEmpty { resolveAppLabel(bPkg) }
+        } else {
+            ""
+        }
+
+        binding.tvOcrTranslateValue.text = if (tLabel.isNotEmpty()) tLabel else "未设置（使用默认浏览器翻译）"
+        binding.tvOcrBrowserValue.text = if (bLabel.isNotEmpty()) bLabel else "跟随系统默认浏览器"
+
+        styleCustomBadge(
+            binding.btnPickOcrTranslate,
+            if (tLabel.isNotEmpty()) "更改" else "选择",
+            R.color.primary,
+            R.color.primary_soft
+        )
+        styleCustomBadge(
+            binding.btnPickOcrBrowser,
+            if (bLabel.isNotEmpty()) "更改" else "选择",
+            R.color.primary,
+            R.color.primary_soft
+        )
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            packageManager.getApplicationInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resolveAppLabel(pkg: String): String {
+        return try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private fun showTranslatorAppPicker() {
+        val pm = packageManager
+        val items = mutableListOf<AppChoiceItem>()
+        val seenKeys = HashSet<String>()
+        val seenPackages = HashSet<String>()
+
+        items.add(
+            AppChoiceItem(
+                packageName = "",
+                activityName = "",
+                action = "",
+                label = "未设置（使用默认浏览器网页翻译）",
+                subtitle = "点击翻译时直接用默认浏览器打开百度翻译",
+                icon = null
+            )
+        )
+
+        // 1. Dedicated ACTION_TRANSLATE apps
+        val translateIntent = Intent("android.intent.action.TRANSLATE").setType("text/plain")
+        for (ri in pm.queryIntentActivities(translateIntent, PackageManager.MATCH_ALL)) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val act = ri.activityInfo?.name ?: continue
+            if (pkg == packageName) continue
+            val key = "$pkg/$act"
+            if (!seenKeys.add(key)) continue
+            seenPackages.add(pkg)
+            val appName = resolveAppLabel(pkg)
+            val actLabel = ri.loadLabel(pm)?.toString().orEmpty()
+            val display = if (actLabel.isNotEmpty() && actLabel != appName) "$appName · $actLabel" else appName
+            items.add(
+                AppChoiceItem(
+                    packageName = pkg,
+                    activityName = act,
+                    action = AppPrefs.TRANSLATE_ACTION_TRANSLATE,
+                    label = display,
+                    subtitle = "支持直接翻译 · $pkg",
+                    icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                )
+            )
+        }
+
+        // 2. Dedicated ACTION_PROCESS_TEXT apps (Google Translate, DeepL, Youdao, Baidu, Eudic, ColorOS, etc.)
+        val processIntent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+        val processCandidates = pm.queryIntentActivities(processIntent, PackageManager.MATCH_ALL)
+            .sortedByDescending { ri ->
+                val text = "${ri.loadLabel(pm)} ${ri.activityInfo?.packageName}".lowercase()
+                if (isTranslateKeyword(text)) 1 else 0
+            }
+        for (ri in processCandidates) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val act = ri.activityInfo?.name ?: continue
+            if (pkg == packageName) continue
+            val key = "$pkg/$act"
+            if (!seenKeys.add(key)) continue
+            seenPackages.add(pkg)
+            val appName = resolveAppLabel(pkg)
+            val actLabel = ri.loadLabel(pm)?.toString().orEmpty()
+            val display = if (actLabel.isNotEmpty() && actLabel != appName) "$appName · $actLabel" else appName
+            items.add(
+                AppChoiceItem(
+                    packageName = pkg,
+                    activityName = act,
+                    action = AppPrefs.TRANSLATE_ACTION_PROCESS_TEXT,
+                    label = display,
+                    subtitle = "支持选词直译 · $pkg",
+                    icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                )
+            )
+        }
+
+        // 3. Other installed launcher apps (so user can choose ANY app on device as translator)
+        val sendTextPkgs = pm.queryIntentActivities(
+            Intent(Intent.ACTION_SEND).setType("text/plain"),
+            PackageManager.MATCH_ALL
+        ).mapNotNull { it.activityInfo?.packageName }.toSet()
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val otherApps = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == packageName || !seenPackages.add(pkg)) return@mapNotNull null
+                val label = ri.loadLabel(pm)?.toString().orEmpty().ifEmpty { pkg }
+                val action = if (sendTextPkgs.contains(pkg)) {
+                    AppPrefs.TRANSLATE_ACTION_SEND
+                } else {
+                    AppPrefs.TRANSLATE_ACTION_LAUNCH
+                }
+                val hint = if (action == AppPrefs.TRANSLATE_ACTION_SEND) {
+                    "支持文本传入 · $pkg"
+                } else {
+                    "复制文字并打开 · $pkg"
+                }
+                AppChoiceItem(
+                    packageName = pkg,
+                    activityName = "",
+                    action = action,
+                    label = label,
+                    subtitle = hint,
+                    icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                )
+            }
+            .sortedWith(
+                compareByDescending<AppChoiceItem> { isTranslateKeyword("${it.label} ${it.packageName}".lowercase()) }
+                    .thenBy { it.label.lowercase() }
+            )
+        items.addAll(otherApps)
+
+        val currentPkg = app.prefs.ocrTranslatePackage
+        val currentAct = app.prefs.ocrTranslateActivity
+        showAppPickerDialog(
+            title = "选择默认翻译软件",
+            items = items,
+            isSelected = { item ->
+                item.packageName == currentPkg && (item.activityName == currentAct || currentAct.isEmpty())
+            }
+        ) { chosen ->
+            app.prefs.ocrTranslatePackage = chosen.packageName
+            app.prefs.ocrTranslateActivity = chosen.activityName
+            app.prefs.ocrTranslateAction = chosen.action
+            app.prefs.ocrTranslateLabel = if (chosen.packageName.isEmpty()) "" else chosen.label
+            refreshOcrDefaultAppsUi()
+            Toast.makeText(
+                this,
+                if (chosen.packageName.isEmpty()) "已恢复为默认浏览器翻译" else "默认翻译已设为：${chosen.label}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun isTranslateKeyword(text: String): Boolean {
+        return text.contains("翻") || text.contains("译") || text.contains("词典") ||
+            text.contains("translate") || text.contains("dict") || text.contains("deepl") ||
+            text.contains("youdao") || text.contains("eudic") || text.contains("fanyi") ||
+            text.contains("bing") || text.contains("papago")
+    }
+
+    private fun showBrowserAppPicker() {
+        val pm = packageManager
+        val items = mutableListOf<AppChoiceItem>()
+        items.add(
+            AppChoiceItem(
+                packageName = "",
+                activityName = "",
+                action = "",
+                label = "跟随系统默认浏览器",
+                subtitle = "自动使用系统默认浏览器打开搜索页",
+                icon = null
+            )
+        )
+
+        val seenPkgs = HashSet<String>()
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.baidu.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val browsers = pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == packageName || !seenPkgs.add(pkg)) return@mapNotNull null
+                val label = resolveAppLabel(pkg)
+                AppChoiceItem(
+                    packageName = pkg,
+                    activityName = "",
+                    action = "",
+                    label = label,
+                    subtitle = pkg,
+                    icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+        items.addAll(browsers)
+
+        val currentPkg = app.prefs.ocrBrowserPackage
+        showAppPickerDialog(
+            title = "选择默认浏览器",
+            items = items,
+            isSelected = { item -> item.packageName == currentPkg }
+        ) { chosen ->
+            app.prefs.ocrBrowserPackage = chosen.packageName
+            app.prefs.ocrBrowserLabel = if (chosen.packageName.isEmpty()) "" else chosen.label
+            refreshOcrDefaultAppsUi()
+            Toast.makeText(
+                this,
+                if (chosen.packageName.isEmpty()) "已设为跟随系统默认浏览器" else "默认浏览器已设为：${chosen.label}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun showAppPickerDialog(
+        title: String,
+        items: List<AppChoiceItem>,
+        isSelected: (AppChoiceItem) -> Boolean,
+        onPicked: (AppChoiceItem) -> Unit
+    ) {
+        val density = resources.displayMetrics.density
+        val adapter = object : android.widget.ArrayAdapter<AppChoiceItem>(this, 0, items) {
+            override fun getView(
+                position: Int,
+                convertView: View?,
+                parent: android.view.ViewGroup
+            ): View {
+                val item = items[position]
+                val selected = isSelected(item)
+                val row = android.widget.LinearLayout(context).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(
+                        (18 * density).toInt(),
+                        (11 * density).toInt(),
+                        (18 * density).toInt(),
+                        (11 * density).toInt()
+                    )
+                    if (selected) {
+                        setBackgroundColor(ContextCompat.getColor(context, R.color.primary_soft))
+                    }
+                }
+
+                val iconView = android.widget.ImageView(context).apply {
+                    val sz = (34 * density).toInt()
+                    layoutParams = android.widget.LinearLayout.LayoutParams(sz, sz).apply {
+                        marginEnd = (12 * density).toInt()
+                    }
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    if (item.icon != null) {
+                        setImageDrawable(item.icon)
+                    } else {
+                        setImageResource(R.drawable.ic_menu_ocr)
+                        setColorFilter(ContextCompat.getColor(context, R.color.primary))
+                    }
+                }
+                row.addView(iconView)
+
+                val textCol = android.widget.LinearLayout(context).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        0,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    )
+                }
+                val titleTv = TextView(context).apply {
+                    text = item.label
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val subTv = TextView(context).apply {
+                    text = item.subtitle
+                    textSize = 11.5f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                textCol.addView(titleTv)
+                textCol.addView(subTv)
+                row.addView(textCol)
+
+                if (selected) {
+                    val checkTv = TextView(context).apply {
+                        text = "✓"
+                        textSize = 16f
+                        setTextColor(ContextCompat.getColor(context, R.color.primary))
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setPadding((8 * density).toInt(), 0, 0, 0)
+                    }
+                    row.addView(checkTv)
+                }
+                return row
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setAdapter(adapter) { _, which ->
+                onPicked(items[which])
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun setupShareWatermarkSettings() {

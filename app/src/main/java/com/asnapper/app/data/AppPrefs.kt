@@ -90,6 +90,36 @@ class AppPrefs(context: Context) {
         get() = sp.getString(KEY_SHARE_WATERMARK_TEXT, DEFAULT_WATERMARK_TEXT) ?: DEFAULT_WATERMARK_TEXT
         set(value) = sp.edit().putString(KEY_SHARE_WATERMARK_TEXT, value).apply()
 
+    /** Selected default translator app package for OCR floating capsule (empty = web fallback). */
+    var ocrTranslatePackage: String
+        get() = sp.getString(KEY_OCR_TRANSLATE_PKG, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_TRANSLATE_PKG, value).apply()
+
+    /** Optional exact Activity class name for the selected translator app (zero-popup direct launch). */
+    var ocrTranslateActivity: String
+        get() = sp.getString(KEY_OCR_TRANSLATE_ACT, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_TRANSLATE_ACT, value).apply()
+
+    /** Preferred invocation action for translator app: translate / process_text / send / launch. */
+    var ocrTranslateAction: String
+        get() = sp.getString(KEY_OCR_TRANSLATE_ACTION, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_TRANSLATE_ACTION, value).apply()
+
+    /** Cached display label for the selected default translator app. */
+    var ocrTranslateLabel: String
+        get() = sp.getString(KEY_OCR_TRANSLATE_LABEL, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_TRANSLATE_LABEL, value).apply()
+
+    /** Selected default browser package for OCR search (empty = system default browser). */
+    var ocrBrowserPackage: String
+        get() = sp.getString(KEY_OCR_BROWSER_PKG, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_BROWSER_PKG, value).apply()
+
+    /** Cached display label for the selected default browser. */
+    var ocrBrowserLabel: String
+        get() = sp.getString(KEY_OCR_BROWSER_LABEL, "") ?: ""
+        set(value) = sp.edit().putString(KEY_OCR_BROWSER_LABEL, value).apply()
+
     companion object {
         const val MIN_HISTORY_MAX = 10
         const val MAX_HISTORY_MAX = 200
@@ -100,6 +130,11 @@ class AppPrefs(context: Context) {
         const val WATERMARK_DIAGONAL = 1
         const val WATERMARK_DENSE = 2
         const val DEFAULT_WATERMARK_TEXT = "ASnapper"
+
+        const val TRANSLATE_ACTION_TRANSLATE = "translate"
+        const val TRANSLATE_ACTION_PROCESS_TEXT = "process_text"
+        const val TRANSLATE_ACTION_SEND = "send"
+        const val TRANSLATE_ACTION_LAUNCH = "launch"
 
         private const val KEY_AUTO_START_BOOT = "auto_start_boot"
         private const val KEY_AREA_CROP = "area_crop"
@@ -112,5 +147,11 @@ class AppPrefs(context: Context) {
         private const val KEY_SHARE_WATERMARK_ENABLED = "share_watermark_enabled"
         private const val KEY_SHARE_WATERMARK_LEVEL = "share_watermark_level"
         private const val KEY_SHARE_WATERMARK_TEXT = "share_watermark_text"
+        private const val KEY_OCR_TRANSLATE_PKG = "ocr_translate_pkg"
+        private const val KEY_OCR_TRANSLATE_ACT = "ocr_translate_act"
+        private const val KEY_OCR_TRANSLATE_ACTION = "ocr_translate_action"
+        private const val KEY_OCR_TRANSLATE_LABEL = "ocr_translate_label"
+        private const val KEY_OCR_BROWSER_PKG = "ocr_browser_pkg"
+        private const val KEY_OCR_BROWSER_LABEL = "ocr_browser_label"
     }
 }

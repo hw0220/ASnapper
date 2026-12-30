@@ -366,47 +366,154 @@ class OcrResultActivity : AppCompatActivity() {
     }
 
     private fun launchTranslate(text: String) {
-        val processTextIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_PROCESS_TEXT, text)
-            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        val prefs = ASnapperApp.from(this).prefs
+        val pkg = prefs.ocrTranslatePackage
+        val act = prefs.ocrTranslateActivity
+        val action = prefs.ocrTranslateAction
+        val label = prefs.ocrTranslateLabel.ifEmpty { pkg }
+
+        if (pkg.isNotEmpty() && isPackageInstalled(pkg)) {
+            val launched = tryLaunchConfiguredTranslator(pkg, act, action, label, text)
+            if (launched) return
         }
-        val translateIntent = Intent("android.intent.action.TRANSLATE").apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        try {
-            when {
-                translateIntent.resolveActivity(packageManager) != null -> {
-                    startActivity(Intent.createChooser(translateIntent, "翻译选中文字"))
-                }
-                processTextIntent.resolveActivity(packageManager) != null -> {
-                    startActivity(Intent.createChooser(processTextIntent, "翻译或处理选中文字"))
-                }
-                else -> {
-                    val encoded = URLEncoder.encode(text, "UTF-8")
-                    val uri = Uri.parse("https://fanyi.baidu.com/#auto/zh/$encoded")
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                }
+
+        // No default translator set (or uninstalled): open web translate directly in preferred browser (zero chooser)
+        val encoded = URLEncoder.encode(text, "UTF-8")
+        openUrlInPreferredBrowser("https://fanyi.baidu.com/#auto/zh/$encoded")
+    }
+
+    private fun tryLaunchConfiguredTranslator(
+        pkg: String,
+        act: String,
+        action: String,
+        label: String,
+        text: String
+    ): Boolean {
+        // Attempt 1: exact configured action/component (NO createChooser, NO NEW_TASK so Back returns to OCR)
+        val directIntent: Intent? = when (action) {
+            com.asnapper.app.data.AppPrefs.TRANSLATE_ACTION_TRANSLATE -> Intent("android.intent.action.TRANSLATE").apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                if (act.isNotEmpty()) component = android.content.ComponentName(pkg, act) else setPackage(pkg)
             }
+            com.asnapper.app.data.AppPrefs.TRANSLATE_ACTION_PROCESS_TEXT -> Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+                putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                if (act.isNotEmpty()) component = android.content.ComponentName(pkg, act) else setPackage(pkg)
+            }
+            com.asnapper.app.data.AppPrefs.TRANSLATE_ACTION_SEND -> Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                setPackage(pkg)
+            }
+            else -> null
+        }
+
+        if (directIntent != null) {
+            try {
+                startActivity(directIntent)
+                return true
+            } catch (_: Throwable) {
+                // Fall through to clipboard + app launch
+            }
+        }
+
+        // Attempt 2: copy selected text and open the configured app directly
+        return try {
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            // Keep in task backstack where possible; standard launcher intent opens app cleanly
+            copyText(text, "已复制文字并打开 $label")
+            startActivity(launchIntent)
+            true
         } catch (_: Throwable) {
-            copyText(text, "已复制选中文字，可粘贴至翻译应用")
+            false
         }
     }
 
     private fun launchSearch(text: String) {
+        val trimmed = text.trim()
+        val url = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            "https://www.baidu.com/s?wd=$encoded"
+        }
+        openUrlInPreferredBrowser(url)
+    }
+
+    /**
+     * Opens [url] in the user-configured default browser (or system default browser) using
+     * Android Custom Tabs protocol inside the current task (NO FLAG_ACTIVITY_NEW_TASK),
+     * so closing the tab or pressing Back always returns directly to this OCR screen.
+     */
+    private fun openUrlInPreferredBrowser(url: String) {
+        val uri = Uri.parse(url)
+        val prefs = ASnapperApp.from(this).prefs
+        val preferredPkg = prefs.ocrBrowserPackage.takeIf { it.isNotEmpty() && isPackageInstalled(it) }
+            ?: resolveSystemDefaultBrowserPackage()
+
+        val ctExtras = Bundle().apply {
+            putBinder("android.support.customtabs.extra.SESSION", null)
+            putInt("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+            putBoolean("android.support.customtabs.extra.SHOW_TITLE", true)
+        }
+
+        if (!preferredPkg.isNullOrEmpty()) {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                putExtras(ctExtras)
+                setPackage(preferredPkg)
+            }
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Throwable) {
+                // Retry without Custom Tabs extras if browser rejects them
+                try {
+                    val plain = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                        setPackage(preferredPkg)
+                    }
+                    startActivity(plain)
+                    return
+                } catch (_: Throwable) {
+                    // Fall through to generic ACTION_VIEW
+                }
+            }
+        }
+
         try {
-            val webSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
-                putExtra(SearchManager.QUERY, text)
+            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                putExtras(ctExtras)
             }
-            if (webSearch.resolveActivity(packageManager) != null) {
-                startActivity(webSearch)
-            } else {
-                val encoded = URLEncoder.encode(text, "UTF-8")
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.baidu.com/s?wd=$encoded")))
-            }
+            startActivity(fallback)
         } catch (_: Throwable) {
-            copyText(text, "已复制选中文字")
+            copyText(url, "未找到可用浏览器，已复制链接")
+        }
+    }
+
+    private fun resolveSystemDefaultBrowserPackage(): String? {
+        return try {
+            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.baidu.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val ri = packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            val pkg = ri?.activityInfo?.packageName
+            if (!pkg.isNullOrEmpty() && pkg != "android" && pkg != packageName) pkg else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            packageManager.getApplicationInfo(pkg, 0)
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -516,6 +623,22 @@ class OcrResultActivity : AppCompatActivity() {
         finishCleanly()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = intent.getStringExtra(EXTRA_FILE_PATH) ?: return
+        val bitmap = ASnapperApp.from(this).historyRepo.loadBitmap(path) ?: return
+        bgRecJob?.cancel()
+        inFlightLines.clear()
+        hideFloatingActionBar()
+        blurredBitmap?.let { if (!it.isRecycled) it.recycle() }
+        blurredBitmap = null
+        sourceBitmap = bitmap
+        binding.ocrCanvasView.setBitmap(bitmap, null)
+        binding.statusPill.alpha = 1f
+        startDetectionPipeline(bitmap)
+    }
+
     override fun onDestroy() {
         bgRecJob?.cancel()
         blurredBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -532,7 +655,7 @@ class OcrResultActivity : AppCompatActivity() {
             val intent = Intent(context, OcrResultActivity::class.java).apply {
                 putExtra(EXTRA_FILE_PATH, filePath)
                 if (context !is android.app.Activity) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
             context.startActivity(intent)
