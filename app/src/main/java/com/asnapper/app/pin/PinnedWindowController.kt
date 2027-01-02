@@ -74,7 +74,12 @@ class PinnedWindowController(
     private val maxWidthPx: Int
         get() = (screenWidth() * 0.96f).roundToInt()
     private val maxHeightPx: Int
-        get() = (screenHeight() * 0.84f).roundToInt()
+        get() {
+            val sh = screenHeight()
+            val reservedForMenu = statusBarTopInset() + navigationBarBottomInset() + (116 * density).roundToInt()
+            val menuSafeMax = (sh - reservedForMenu).coerceAtLeast((140 * density).roundToInt())
+            return min((sh * 0.80f).roundToInt(), menuSafeMax)
+        }
 
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
@@ -83,6 +88,7 @@ class PinnedWindowController(
         lastScreenW = sw
         lastScreenH = sh
         val topSafeInset = statusBarTopInset()
+        val bottomSafeInset = navigationBarBottomInset()
 
         // Determine initial display size & position
         if (initialScreenRect != null && initialScreenRect.width() > 40f && initialScreenRect.height() > 40f) {
@@ -101,9 +107,12 @@ class PinnedWindowController(
             }
         }
 
-        val initX = initialScreenRect?.left?.roundToInt() ?: ((sw - imgWidthPx) / 2)
+        val minY = topSafeInset + (6 * density).roundToInt()
+        val maxInitY = (sh - bottomSafeInset - imgHeightPx - (12 * density).roundToInt()).coerceAtLeast(minY)
+        val initX = (initialScreenRect?.left?.roundToInt() ?: ((sw - imgWidthPx) / 2))
+            .coerceIn(0, (sw - imgContainerWidthPx()).coerceAtLeast(0))
         val initY = (initialScreenRect?.top?.roundToInt() ?: ((sh - imgHeightPx) / 3))
-            .coerceAtLeast(topSafeInset + (6 * density).roundToInt())
+            .coerceIn(minY, maxInitY)
 
         // Center toolbarGrid & opacityRow horizontally directly beneath imageContainer (portrait & landscape)
         val root = object : LinearLayout(context) {
@@ -221,6 +230,7 @@ class PinnedWindowController(
         }
         addToolBtn(row1, R.drawable.ic_menu_opacity, "透明") {
             opacityRow.visibility = if (opacityRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            windowParams?.let { ensureToolbarFitsOnScreen(it) }
             safeUpdateLayout()
         }
 
@@ -361,6 +371,21 @@ class PinnedWindowController(
         return (rootW - containerW) / 2
     }
 
+    private fun measureExtraMenuHeightPx(): Int {
+        if (!controlsVisible) return 0
+        val toolbarW = computeFixedToolbarWidthPx()
+        val wSpec = View.MeasureSpec.makeMeasureSpec(toolbarW, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        toolbarGrid.measure(wSpec, hSpec)
+        var total = (6 * density).roundToInt() + toolbarGrid.measuredHeight
+        if (opacityRow.visibility == View.VISIBLE) {
+            val opWSpec = View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST)
+            opacityRow.measure(opWSpec, hSpec)
+            total += (4 * density).roundToInt() + opacityRow.measuredHeight
+        }
+        return total
+    }
+
     private fun ensureToolbarFitsOnScreen(lp: WindowManager.LayoutParams) {
         val toolbarW = computeFixedToolbarWidthPx()
         val params = toolbarGrid.layoutParams
@@ -368,11 +393,37 @@ class PinnedWindowController(
             params.width = toolbarW
             toolbarGrid.layoutParams = params
         }
+
+        val sh = screenHeight()
+        val topSafe = statusBarTopInset() + (6 * density).roundToInt()
+        val bottomSafe = navigationBarBottomInset() + (10 * density).roundToInt()
+        val availH = (sh - topSafe - bottomSafe).coerceAtLeast((160 * density).roundToInt())
+        val extraMenuH = measureExtraMenuHeightPx()
+        val framePadV = (4 * density).roundToInt()
+
+        // If pinned image + 2x5 menu (+ optional opacity slider) exceeds available height
+        // (e.g. fullscreen screenshot or landscape), gently shrink image keeping aspect ratio
+        // so the menu is never clipped at the bottom.
+        val maxImgHForMenu = (availH - framePadV - extraMenuH).coerceAtLeast((60 * density).roundToInt())
+        if (imgHeightPx > maxImgHForMenu) {
+            val oldOffset = imageOffsetInRoot(imgWidthPx, controlsVisible)
+            val oldW = imgWidthPx
+            imgHeightPx = maxImgHForMenu
+            imgWidthPx = (imgHeightPx * aspectRatio).roundToInt().coerceIn(minWidthPx, maxWidthPx)
+            syncImageViewSize()
+            val newOffset = imageOffsetInRoot(imgWidthPx, controlsVisible)
+            lp.x += (oldW - imgWidthPx) / 2 + (oldOffset - newOffset)
+        }
+
         val rootW = maxOf(imgContainerWidthPx(), toolbarW)
         val margin = (10 * density).roundToInt()
         val minX = margin
         val maxX = (screenWidth() - rootW - margin).coerceAtLeast(minX)
         lp.x = lp.x.coerceIn(minX, maxX)
+
+        val totalH = imgHeightPx + framePadV + extraMenuH
+        val maxY = (sh - bottomSafe - totalH).coerceAtLeast(topSafe)
+        lp.y = lp.y.coerceIn(topSafe, maxY)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -709,6 +760,9 @@ class PinnedWindowController(
         imgWidthPx = w
         imgHeightPx = h
         syncImageViewSize()
+        if (controlsVisible) {
+            windowParams?.let { ensureToolbarFitsOnScreen(it) }
+        }
         safeUpdateLayout()
     }
 
@@ -761,6 +815,16 @@ class PinnedWindowController(
                 .top
         } catch (_: Exception) {
             (32 * density).roundToInt()
+        }
+    }
+
+    private fun navigationBarBottomInset(): Int {
+        return try {
+            windowManager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+                .bottom
+        } catch (_: Exception) {
+            (24 * density).roundToInt()
         }
     }
 }
